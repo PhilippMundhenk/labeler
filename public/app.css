@@ -310,3 +310,6 @@ dialog::backdrop { background: #0008; }
 /* the printer picker beside the status chip, when the server has several printers (#147) */
 #printer-pick { margin-left: auto; appearance: auto; max-width: 46vw; }
 #printer-pick option { color: #000; background: #fff; }
+/* cut-out of a PDF page in an image block (#152) */
+.pdf-cut { display: grid; gap: 8px; }
+.pdf-cut .row .field { flex: 1 1 90px; min-width: 90px; }

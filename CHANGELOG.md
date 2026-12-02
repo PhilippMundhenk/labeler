@@ -23,6 +23,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Postage and parcel labels from a PDF: an A4 PDF dropped onto the editor (or chosen in an image
+  block) is drawn in the browser, and the part with the code is cut out by itself: between the
+  four crop marks of a stamp, inside the frame of a parcel label, or the code with the text next
+  to it. Page, cut-out (mm) and the next match can be changed; *Original size* prints it as large
+  as on the page and says when it does not fit the tape or label. pdf.js is bundled and loaded
+  only for PDFs (#152)
 - Several printers of different kinds in one interface: `printer_driver` takes `ptouch,ql`, and
   the new setting `printers` lists printers with names, their own settings and printer agents.
   A picker in the bar shows each printer with its state and media, the label follows the chosen
