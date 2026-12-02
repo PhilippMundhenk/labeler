@@ -41,8 +41,11 @@ test.describe('on a Brother QL with 62 mm DK labels', () => {
     await expect(page.locator('[data-pdf-act="next"]')).toBeDisabled(); // the instructions are no match
     expect(await page.evaluate(() => window.labeler.state.errors)).toEqual({});
     const size = await previewSize(page);
-    // 90 × 50 mm at 300 dpi: as long as on the page, centred on the 58.9 mm roll
-    expect(Math.abs(size.width - Math.round((pdf.crop[2] / 25.4) * 300))).toBeLessThanOrEqual(60);
+    // 90 × 50 mm at 300 dpi: as long as on the page, plus 2 mm margins and the 2 mm gap after the
+    // empty text block
+    const extra = size.width - Math.round((pdf.crop[2] / 25.4) * 300);
+    expect(extra).toBeGreaterThanOrEqual(65);
+    expect(extra).toBeLessThanOrEqual(78);
     expect(size.black).toBeGreaterThan(5000);
     await page.locator('#print').click();
     await expect(page.locator('.toast.ok').last()).toContainText('printed');
