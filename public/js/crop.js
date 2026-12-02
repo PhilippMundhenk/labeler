@@ -26,12 +26,19 @@ export function findCutouts(gray, width, height, dpi) {
   const area = cell * cell;
   const denseCell = new Uint8Array(gw * gh);
   for (let i = 0; i < denseCell.length; i++) denseCell[i] = ink[i] / area >= 0.35 ? 1 : 0;
-  // codes are solid areas of dense ink; text has dense cells too, but rarely side by side
-  const core = (i) => {
-    const gx = i % gw;
-    const n = (j, ok) => (ok && denseCell[j] ? 1 : 0);
-    return n(i - 1, gx > 0) + n(i + 1, gx < gw - 1) + n(i - gw, i >= gw) + n(i + gw, i + gw < denseCell.length) >= 2;
-  };
+  // codes are patches of dense ink at least 5 mm in both directions; text has dense cells too,
+  // but a line of text is only 2 to 3 mm high
+  const codeCell = new Uint8Array(gw * gh);
+  for (const patch of components(denseCell, gw, gh)) {
+    let [x0, y0, x1, y1] = [gw, gh, 0, 0];
+    for (const i of patch) {
+      x0 = Math.min(x0, i % gw);
+      x1 = Math.max(x1, i % gw);
+      y0 = Math.min(y0, Math.floor(i / gw));
+      y1 = Math.max(y1, Math.floor(i / gw));
+    }
+    if (x1 - x0 >= 4 && y1 - y0 >= 4) for (const i of patch) codeCell[i] = 1;
+  }
   // join what is less than about 6 mm apart: the parts of one stamp, not the crop marks around it
   const R = 3;
   const joined = new Uint8Array(gw * gh);
@@ -56,10 +63,8 @@ export function findCutouts(gray, width, height, dpi) {
       const gx = i % gw;
       const gy = Math.floor(i / gw);
       used += 1;
-      if (denseCell[i]) {
-        dense += 1;
-        if (core(i)) solid += 1;
-      }
+      if (denseCell[i]) dense += 1;
+      if (codeCell[i]) solid += 1;
       x0 = Math.min(x0, gx);
       y0 = Math.min(y0, gy);
       x1 = Math.max(x1, gx);
@@ -70,8 +75,8 @@ export function findCutouts(gray, width, height, dpi) {
 
   // crop marks: small and thin (where the lines cross, a cell can be dense)
   const marks = groups.filter((g) => g.dense <= 2 && g.x1 - g.x0 < 20 && g.y1 - g.y0 < 20 && g.used <= 45);
-  // codes: solid dense ink, not scattered dense cells of text or the corners of a frame
-  const codes = groups.filter((g) => g.solid >= 4 && g.solid / g.used >= 0.03)
+  // groups with a code in them
+  const codes = groups.filter((g) => g.solid > 0)
     .sort((a, b) => b.solid - a.solid || a.y0 - b.y0 || a.x0 - b.x0);
   const size = (g) => (g.x1 - g.x0 + 1) * (g.y1 - g.y0 + 1);
   // a frame around a code, further away than the joining distance (parcel labels)

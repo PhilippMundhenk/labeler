@@ -120,7 +120,7 @@ test('drag blocks to reorder, drop image files to add them (#26)', async ({ page
   await expect(page.locator('.block[data-type="image"]')).toHaveCount(2);
   await expect(page.locator('#drop-overlay')).toBeHidden();
   await drop([['notes.txt', 'text/plain', 'hi']]);
-  await expect(page.locator('.toast.warn')).toContainText('Only image files');
+  await expect(page.locator('.toast.warn')).toContainText('Only images and PDFs');
   await drop([['broken.png', 'image/png', 'not a png']]);
   await expect(page.locator('.toast.bad')).toContainText('broken.png');
   await page.evaluate(() => {
