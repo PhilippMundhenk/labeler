@@ -32,6 +32,11 @@ tape with a shortest label, a die-cut label has a fixed length, and content long
 flagged instead of cut off. Without a printer, the same list lets the user design for any tape or
 DK media.
 
+PDFs (postage, parcel labels) are drawn in the browser too, with pdf.js (`public/lib`, loaded
+only when a PDF is opened, [ADR 0010](adr/0010-pdf-in-the-browser.md)): `pdf.js` renders a page
+at 300 dpi, `crop.js` finds the part with a code on it, and the image block keeps that cut-out
+as its picture, with the page and the cut-out in mm so it can print at its original size.
+
 Icons are searched and downloaded by the browser from an Iconify API (`icon_api`); the SVG of
 the chosen icon is stored in the label and rendered like an image, so neither the Pi nor printing
 depend on that service.
@@ -105,6 +110,7 @@ See the [architecture decision records](adr/README.md):
 7. [0007](adr/0007-printer-drivers.md) Printers are drivers behind one small interface, chosen in the config.
 8. [0008](adr/0008-ql-raster-in-php.md) Brother QL printers are driven in PHP through the kernel's USB printer device.
 9. [0009](adr/0009-several-printers.md) One interface serves several printers of different kinds, picked per request.
+10. [0010](adr/0010-pdf-in-the-browser.md) PDFs are read in the browser with a bundled pdf.js; only the cut-out is kept.
 
 ## Limits and open questions
 

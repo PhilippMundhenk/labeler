@@ -3,8 +3,9 @@ import {
   getStatus, getFonts, getLog, getPrinters, getOverview, setSerial, setPrinter, currentPrinter, fontUrl, printLabel, login, logout, getLabels, saveLabel, deleteLabel,
 } from './api.js';
 import {
-  BLOCK_NAMES, FONTS, defaultLabel, newBlock, newId, normalizeLabel, pxToMm,
+  BLOCK_NAMES, FONTS, defaultLabel, newBlock, newId, normalizeLabel, normalizePdf, pxToMm,
 } from './label.js';
+import { findCutouts, toGray, clampCrop, pxToMm as cropPxToMm } from './crop.js';
 import { chosenMedia, mediaChoice, mediaChoices, mediaInfo, mediaName, printerMedia } from './media.js';
 import { renderLabel, renderHires, drawPreview, thumbnail } from './render.js';
 import { encodePng, toBase64 } from './png.js';
@@ -86,7 +87,8 @@ const FIELDS = {
     { k: 'rotate', type: 'choice', label: 'Rotation', options: [[0, '0°'], [90, '90°'], [180, '180°'], [270, '270°']] },
   ],
   image: [
-    { k: 'src', type: 'file', label: 'Image', hint: 'PNG, JPEG, SVG or GIF. Logos work best in high contrast.' },
+    { k: 'src', type: 'file', label: 'Image', hint: 'PNG, JPEG, SVG or GIF, or a PDF (e.g. postage or a parcel label: the code part is found by itself). Logos work best in high contrast.' },
+    { type: 'pdf' },
     { k: 'mode', type: 'choice', label: 'Conversion', options: [['threshold', 'Black and white'], ['dither', 'Dithered']] },
     { k: 'level', type: 'range', label: 'Threshold', min: 1, max: 254, unit: '' },
     { k: 'scale', type: 'range', label: 'Height', min: 10, max: 100, unit: '%' },
@@ -411,9 +413,120 @@ function fieldHtml(block, f) {
       return `<div class="field"><label for="${id}">${f.label}</label><select id="${id}" data-k="${f.k}">${fontOptions(v)}</select></div>`;
     case 'icons':
       return pickerHtml(block);
+    case 'pdf':
+      return pdfHtml(block);
     default: // file
-      return `<label class="field wide" for="${id}">${f.label}<input id="${id}" data-k="${f.k}" type="file" accept="image/*">${block.name ? `<small class="hint">${esc(block.name)}</small>` : hint}</label>`;
+      return `<label class="field wide" for="${id}">${f.label}<input id="${id}" data-k="${f.k}" type="file" accept="image/*,application/pdf,.pdf">${block.name ? `<small class="hint">${esc(block.name)}</small>` : hint}</label>`;
   }
+}
+
+/* ---------- PDF cut-outs (#152) ---------- */
+
+// opened PDFs by block id: {doc, page, candidates, match}; only for this visit, the label keeps
+// the cut-out picture and where it came from (block.pdf)
+const pdfs = new Map();
+const isPdf = (file) => file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
+const round1 = (v) => Math.round(v * 10) / 10;
+
+function pdfHtml(b) {
+  if (!b.pdf) return '';
+  const entry = pdfs.get(b.id);
+  const off = entry ? '' : ' disabled';
+  const id = `${b.id}-pdf`;
+  const pages = b.pdf.pages > 1
+    ? `<label class="field" for="${id}-page">Page<select id="${id}-page" data-pdf="page"${off}>${
+      Array.from({ length: b.pdf.pages }, (_, i) => `<option value="${i + 1}"${i + 1 === b.pdf.page ? ' selected' : ''}>${i + 1}</option>`).join('')}</select></label>`
+    : '';
+  const names = ['Left', 'Top', 'Width', 'Height'];
+  const crop = b.pdf.crop.map((v, i) => `<label class="field" for="${id}-c${i}">${names[i]} (mm)<input id="${id}-c${i}" data-pdf-crop="${i}" type="number" inputmode="decimal" min="0" max="2000" step="0.5" value="${v}"${off}></label>`).join('');
+  const many = entry && entry.candidates.length > 1;
+  return `<div class="field wide pdf-cut">
+    <div class="row wrap">${pages}<button type="button" class="secondary" data-pdf-act="find"${off}>Find the code part</button>
+      <button type="button" class="secondary" data-pdf-act="next"${many ? '' : ' disabled'}>Next match</button></div>
+    <div class="row wrap">${crop}</div>
+    <label class="check"><input type="checkbox" data-pdf="trueSize"${b.pdf.trueSize ? ' checked' : ''}> Original size (as on the page)</label>
+    <small class="hint">${entry ? `Page ${b.pdf.page} of ${b.pdf.pages}, ${b.pdf.pageMm[0]} × ${b.pdf.pageMm[1]} mm` : 'Open the PDF again to change the cut-out.'}</small>
+  </div>`;
+}
+
+/** Opens a PDF into an image block and finds the code part on its first page. */
+async function loadPdf(block, file) {
+  const { openPdf, PDF_DPI } = await import('./pdf.js');
+  const doc = await openPdf(await file.arrayBuffer());
+  pdfs.set(block.id, { doc, page: 0, candidates: [], match: 0 });
+  block.name = file.name;
+  block.mode = 'threshold';
+  block.pdf = normalizePdf({ page: 1, pages: doc.pages, dpi: PDF_DPI, trueSize: true });
+  await findPdfCutout(block, false);
+}
+
+/** Cuts out the best match on the page, or with `next` the next one. */
+async function findPdfCutout(block, next) {
+  const entry = pdfs.get(block.id);
+  const { PDF_DPI, cutOut } = await import('./pdf.js');
+  const page = await entry.doc.render(block.pdf.page);
+  block.pdf.pageMm = [round1(page.widthMm), round1(page.heightMm)];
+  if (entry.page !== block.pdf.page) {
+    const { width, height } = page.canvas;
+    const pixels = page.canvas.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, width, height).data;
+    entry.candidates = findCutouts(toGray(pixels), width, height, PDF_DPI);
+    entry.page = block.pdf.page;
+    entry.match = 0;
+  } else if (next) {
+    entry.match = (entry.match + 1) % Math.max(1, entry.candidates.length);
+  } else {
+    entry.match = 0;
+  }
+  const found = entry.candidates[entry.match];
+  block.pdf.crop = found
+    ? clampCrop([found.x, found.y, found.w, found.h].map((v) => cropPxToMm(v, PDF_DPI)), block.pdf.pageMm)
+    : [0, 0, ...block.pdf.pageMm];
+  block.src = cutOut(page, block.pdf.crop);
+  if (!found) toast('No code found on this page: set the cut-out by hand', 'warn');
+  else if (entry.candidates.length > 1) toast(`Match ${entry.match + 1} of ${entry.candidates.length}`, 'ok');
+}
+
+/** The picture again after the cut-out or the page changed. */
+async function recutPdf(block) {
+  const entry = pdfs.get(block.id);
+  if (!entry) return;
+  const { cutOut } = await import('./pdf.js');
+  const page = await entry.doc.render(block.pdf.page);
+  block.pdf.pageMm = [round1(page.widthMm), round1(page.heightMm)];
+  block.pdf.crop = clampCrop(block.pdf.crop, block.pdf.pageMm);
+  block.src = cutOut(page, block.pdf.crop);
+}
+
+let recutTimer = null;
+
+/** Inputs of the PDF controls; true when the event was one of them. */
+function onPdfInput(el, block, final) {
+  if ('pdfCrop' in el.dataset) {
+    const v = Number(el.value);
+    if (el.value === '' || !Number.isFinite(v)) return true;
+    block.pdf.crop[Number(el.dataset.pdfCrop)] = v;
+    clearTimeout(recutTimer);
+    recutTimer = setTimeout(async () => {
+      await recutPdf(block);
+      if (final) renderBlocks();
+      changed();
+    }, final ? 0 : 250);
+    return true;
+  }
+  if (el.dataset.pdf === 'trueSize') {
+    block.pdf.trueSize = el.checked;
+    commit();
+    return true;
+  }
+  if (el.dataset.pdf === 'page') {
+    block.pdf.page = Number(el.value);
+    findPdfCutout(block, false).then(() => {
+      renderBlocks();
+      commit();
+    }, (err) => toast(err.message, 'bad'));
+    return true;
+  }
+  return false;
 }
 
 /* ---------- icon picker ---------- */
@@ -533,6 +646,10 @@ function onBlockInput(e) {
     scheduleSearch(block);
     return;
   }
+  if (block && 'pdfCrop' in el.dataset) {
+    onPdfInput(el, block, false);
+    return;
+  }
   if (!block || !el.dataset.k) return;
   const k = el.dataset.k;
   if (el.type === 'file') return;
@@ -576,14 +693,25 @@ async function onBlockChange(e) {
   const el = e.target;
   const block = blockOf(el);
   if (!block) return;
+  if (block.pdf && (el.dataset.pdf || 'pdfCrop' in el.dataset)) {
+    onPdfInput(el, block, true);
+    return;
+  }
   if (el.type === 'file' && el.files[0]) {
     const file = el.files[0];
     try {
-      block.src = await readImage(file, 908);
+      if (isPdf(file)) {
+        persist();
+        await loadPdf(block, file);
+      } else {
+        block.src = await readImage(file, 908);
+        block.pdf = null;
+      }
       block.name = file.name;
       delete state.errors[block.id];
     } catch (err) {
       state.errors[block.id] = err.message;
+      toast(`${file.name}: ${err.message}`, 'bad');
     }
     renderBlocks();
     commit();
@@ -607,6 +735,16 @@ function onBlockClick(e) {
     pickIcon(blockOf(pick), pick.dataset.iconPick);
     return;
   }
+  const pdfBtn = e.target.closest('button[data-pdf-act]');
+  if (pdfBtn) {
+    const block = blockOf(pdfBtn);
+    persist();
+    findPdfCutout(block, pdfBtn.dataset.pdfAct === 'next').then(() => {
+      renderBlocks();
+      commit();
+    }, (err) => toast(err.message, 'bad'));
+    return;
+  }
   const btn = e.target.closest('button[data-act]');
   if (!btn) return;
   persist();
@@ -617,7 +755,8 @@ function onBlockClick(e) {
   if (act === 'delete') blocks.splice(i, 1);
   if (act === 'copy') {
     focusId = newId();
-    blocks.splice(i + 1, 0, { ...blocks[i], id: focusId });
+    blocks.splice(i + 1, 0, { ...JSON.parse(JSON.stringify(blocks[i])), id: focusId });
+    if (pdfs.has(blocks[i].id)) pdfs.set(focusId, { ...pdfs.get(blocks[i].id) });
   }
   if (act === 'up' && i > 0) [blocks[i - 1], blocks[i]] = [blocks[i], blocks[i - 1]];
   if (act === 'down' && i < blocks.length - 1) [blocks[i + 1], blocks[i]] = [blocks[i], blocks[i + 1]];
@@ -692,16 +831,17 @@ async function onFileDrop(e) {
   if (!hasFiles(e)) return;
   e.preventDefault();
   $('#drop-overlay').hidden = true;
-  const files = [...e.dataTransfer.files].filter((f) => f.type.startsWith('image/'));
+  const files = [...e.dataTransfer.files].filter((f) => f.type.startsWith('image/') || isPdf(f));
   if (!files.length) {
-    toast('Only image files can be dropped here', 'warn');
+    toast('Only images and PDFs can be dropped here', 'warn');
     return;
   }
   persist();
   for (const file of files) {
     const block = newBlock('image');
     try {
-      block.src = await readImage(file, 908);
+      if (isPdf(file)) await loadPdf(block, file);
+      else block.src = await readImage(file, 908);
       block.name = file.name;
       state.label.blocks.push(block);
     } catch (err) {

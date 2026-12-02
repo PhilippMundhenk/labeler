@@ -380,6 +380,24 @@ export const DE = {
   "{name} · not ready": "{name} · nicht bereit",
   "{name} · no printer": "{name} · kein Drucker",
   "there is no printer \"{id}\"": "es gibt keinen Drucker „{id}“",
+  // PDF cut-outs (#152)
+  "PNG, JPEG, SVG or GIF, or a PDF (e.g. postage or a parcel label: the code part is found by itself). Logos work best in high contrast.": "PNG, JPEG, SVG oder GIF, oder ein PDF (z. B. Briefmarke oder Paketschein: der Code-Teil wird selbst gefunden). Logos gelingen am besten mit hohem Kontrast.",
+  "Page": "Seite",
+  "Find the code part": "Code-Teil finden",
+  "Next match": "Nächster Treffer",
+  "Left (mm)": "Links (mm)",
+  "Top (mm)": "Oben (mm)",
+  "Height (mm)": "Höhe (mm)",
+  "Original size (as on the page)": "Originalgröße (wie auf der Seite)",
+  "Page {n} of {pages}, {w} × {h} mm": "Seite {n} von {pages}, {w} × {h} mm",
+  "Open the PDF again to change the cut-out.": "Zum Ändern des Ausschnitts das PDF erneut öffnen.",
+  "No code found on this page: set the cut-out by hand": "Kein Code auf dieser Seite gefunden: den Ausschnitt von Hand festlegen",
+  "Match {n} of {m}": "Treffer {n} von {m}",
+  "At original size the cut-out is {a} mm high, the tape takes {b} mm: turn it, use wider tape or labels, or switch off Original size": "In Originalgröße ist der Ausschnitt {a} mm hoch, das Band fasst {b} mm: drehen, breiteres Band oder Etiketten nehmen oder Originalgröße ausschalten",
+  "At original size the cut-out is {a} mm wide, the tape takes {b} mm: use wider tape or labels, or switch off Original size": "In Originalgröße ist der Ausschnitt {a} mm breit, das Band fasst {b} mm: breiteres Band oder Etiketten nehmen oder Originalgröße ausschalten",
+  "this is not a PDF that can be read": "dieses PDF lässt sich nicht lesen",
+  "the PDF is protected by a password": "das PDF ist mit einem Passwort geschützt",
+  "Only images and PDFs can be dropped here": "Hier lassen sich nur Bilder und PDFs ablegen",
 };
 
 export default DE;

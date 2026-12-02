@@ -54,6 +54,11 @@ none yet** — the QL-570 is the test device; please report how yours does.
 - **Batch printing**: paste a list or load a CSV file and print one label per row, with {1} or
   {column name} in any block.
 - **Images** (PNG, JPEG, SVG): black and white or dithered, adjustable threshold, invert.
+- **Postage and parcel labels from a PDF**: drop the A4 PDF of a stamp or parcel label bought
+  online; Labeler finds the part with the code (between the crop marks, or the code with its text
+  or frame), cuts it out and prints it at its original size. The cut-out, the page and the next
+  match on a page with several can be changed by hand. Whether a stamp or label printed this way
+  is accepted is up to the carrier; original size and a 300 dpi QL printer are the safe choice.
 - **Rotation** of text, barcodes, images and icons by 90, 180 or 270 degrees, e.g. for folder
   spines and shelf edges.
 - **Layout**: margins, gap, minimum length with position, frame, cut marks, cable flags (content on both sides of a cable), mirrored for clear tape.
@@ -219,6 +224,7 @@ Third-party software, by how it reaches you:
 | Software | License | How |
 | --- | --- | --- |
 | [qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator) by Kazuhiko Arase | MIT ([text](public/lib/qrcode-LICENSE.txt)) | bundled as `public/lib/qrcode.mjs`; "QR Code" is a registered trademark of DENSO WAVE INCORPORATED |
+| [pdf.js](https://github.com/mozilla/pdf.js) 6.5.438 by Mozilla | Apache-2.0 ([text](public/lib/pdfjs-LICENSE.txt)) | bundled as `public/lib/pdf.min.mjs` and `pdf.worker.min.mjs` (legacy build), loaded only when a PDF is opened |
 | [ptouch-print](https://git.familie-radermacher.ch/linux/ptouch-print) by Dominic Radermacher | GPL-3.0 | a separate program Labeler runs; in the container image, the ready-made builds and, patched, in [the fork](https://github.com/PhilippMundhenk/ptouch-print) |
 | libusb, libgd, libpng, zlib, musl | LGPL-2.1, GD, libpng, zlib, MIT | inside the ready-made ptouch-print builds ([NOTICE](tools/ptouch-build/NOTICE.md)) |
 | PHP and the Debian packages of the image | their own licenses (PHP License, GPL, ...) | in the container image, from Debian; sources at [sources.debian.org](https://sources.debian.org) |
