@@ -244,7 +244,9 @@ final class Setup
         $env['LABELER_SUDO_PASSWORD'] = $sudoPassword;
         // the worker reads the settings again: the same data folder, wherever this one's came from
         $env['LABELER_DATA_DIR'] = (string) $this->config->get('data_dir');
-        $env['LABELER_SSH_BIN'] = $sshBin;
+        if ($sshBin !== '') {
+            $env['LABELER_SSH_BIN'] = $sshBin;
+        }
         $php = PHP_BINARY !== '' && strpos(basename(PHP_BINARY), 'fpm') === false ? PHP_BINARY : PHP_BINDIR . '/php';
         $proc = proc_open(
             ['setsid', '-f', $php, $this->root . '/src/setup-worker.php', $id],

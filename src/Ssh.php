@@ -92,11 +92,20 @@ final class Ssh
         if ($keys === '') {
             throw new InvalidArgumentException("no SSH server answers at $host port $port: check the address, and that SSH is switched on there");
         }
+        // the servers sends its keys in any order: the fingerprint is the one of the best type
         $print = Process::run([$this->keygen, '-l', '-E', 'sha256', '-f', '-'], 10, $keys . "\n");
-        if (!preg_match('/(SHA256:[A-Za-z0-9+\/=]+).*\(([A-Z0-9-]+)\)/', $print['output'], $m)) {
+        preg_match_all('/(SHA256:[A-Za-z0-9+\/=]+).*\(([A-Z0-9-]+)\)/', $print['output'], $m, PREG_SET_ORDER);
+        if ($m === []) {
             throw new InvalidArgumentException('cannot read the SSH host key: ' . trim($print['output']));
         }
-        return ['keys' => $keys, 'fingerprint' => $m[1] . ' (' . $m[2] . ')'];
+        $rank = static function (array $hit): int {
+            $i = array_search($hit[2], ['ED25519', 'ECDSA', 'RSA'], true);
+            return $i === false ? 9 : $i;
+        };
+        usort($m, static function (array $a, array $b) use ($rank): int {
+            return $rank($a) <=> $rank($b) ?: strcmp($a[1], $b[1]);
+        });
+        return ['keys' => $keys, 'fingerprint' => $m[0][1] . ' (' . $m[0][2] . ')'];
     }
 
     /** Whether known_hosts has a key for this computer. */
