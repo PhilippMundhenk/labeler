@@ -43,7 +43,7 @@ async function ask(promise) {
 export async function openSetup() {
   ctx = {};
   changed = false;
-  if (!$('#setup-dialog').open) $('#setup-dialog').showModal();
+  $('#setup-dialog').showModal(); // opened from outside: the dialog is modal
   await start();
 }
 
@@ -63,11 +63,11 @@ async function start() {
   if (!data.hosts.length) connectForm();
 }
 
-function connectForm(host) {
-  ctx = { hosts: ctx.hosts, ...host };
-  $('#setup-host').value = (host && host.host) || '';
-  $('#setup-port').value = String((host && host.port) || 22);
-  $('#setup-user').value = (host && host.user) || 'pi';
+function connectForm() {
+  ctx = { hosts: ctx.hosts };
+  $('#setup-host').value = '';
+  $('#setup-port').value = '22';
+  $('#setup-user').value = 'pi';
   $('#setup-pass').value = '';
   $('#setup-fingerprint').hidden = true;
   $('#setup-connect-go').textContent = 'Connect';
@@ -198,8 +198,8 @@ export function initSetup(options) {
   $('#setup-plan').addEventListener('submit', onApply);
   $('#setup-plan').addEventListener('change', (e) => {
     if (e.target.name !== 'driver') return;
-    const drivers = [...document.querySelectorAll('#setup-plan input[name="driver"]:checked')].map((b) => b.value);
-    if (drivers.length) probe(drivers, false);
+    // none checked: the server falls back to what is there
+    probe([...document.querySelectorAll('#setup-plan input[name="driver"]:checked')].map((b) => b.value), false);
   });
   for (const back of document.querySelectorAll('[data-setup-back]')) back.addEventListener('click', start);
   $('#setup-done').addEventListener('click', close);

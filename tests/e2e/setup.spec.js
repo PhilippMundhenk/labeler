@@ -66,7 +66,7 @@ test('first run: a password, the computer, its printers, then everything is as i
 
 test('mistakes are explained: passwords, hosts, sudo', async ({ page }) => {
   test.setTimeout(90000);
-  resetSetup({ sudo: 'password' });
+  resetSetup({ sudo: 'password', usb: [] });
   await page.goto('/');
   await page.locator('#setup-notice').click();
   await setPassword(page, 'a good password', 'another one');
@@ -85,6 +85,7 @@ test('mistakes are explained: passwords, hosts, sudo', async ({ page }) => {
   await page.locator('#setup-pass').fill('raspberry');
   await page.locator('#setup-connect-go').click(); // the key is known now: no fingerprint again
   await expect(page.locator('#setup-plan')).toBeVisible();
+  await expect(page.locator('#setup-facts')).toContainText('none found');
   await expect(page.locator('#setup-sudo')).toBeVisible();
   await expect(page.locator('#setup-sudo-pass')).toHaveValue('raspberry');
   await page.locator('#setup-sudo-pass').fill('wrong');
