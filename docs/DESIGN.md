@@ -60,6 +60,10 @@ Server side, `src/`:
 | `Png.php` | checks an uploaded label PNG (size, height against the tape) |
 | `Log.php` | the print log in the data folder |
 | `Labels.php` | labels saved on the server (`labels.json`, file lock, limits) |
+| `Settings.php` | settings the interface changes itself (setup assistant), `settings.json` in the data folder |
+| `Ssh.php` | SSH to printer computers with OpenSSH (key, known hosts, password through SSH_ASKPASS) |
+| `Setup.php` and `setup-worker.php` | the setup assistant: probe, plan, upload, install, register printers ([ADR 0011](adr/0011-setup-assistant.md)) |
+| `Tar.php` | a tar archive in memory: the agent's files for the upload |
 | `Session.php` | the login cookie (HMAC-signed, no server-side state) |
 | `Remote.php` | HTTP client for a printer agent (`printer_url`) |
 | `Response.php` | an HTTP answer (status, headers, body) |
@@ -111,6 +115,7 @@ See the [architecture decision records](adr/README.md):
 8. [0008](adr/0008-ql-raster-in-php.md) Brother QL printers are driven in PHP through the kernel's USB printer device.
 9. [0009](adr/0009-several-printers.md) One interface serves several printers of different kinds, picked per request.
 10. [0010](adr/0010-pdf-in-the-browser.md) PDFs are read in the browser with a bundled pdf.js; only the cut-out is kept.
+11. [0011](adr/0011-setup-assistant.md) The interface sets up printer computers itself, over SSH.
 
 ## Limits and open questions
 

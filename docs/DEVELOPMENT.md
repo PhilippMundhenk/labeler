@@ -9,6 +9,8 @@ tools/ptouch-sim/  simulated ptouch-print with a simulated printer (PHP, see its
 tools/contract/    contract test against the real ptouch-print, built from upstream
 tools/ql-sim/      simulated Brother QL printer on a Unix socket (PHP, see its README)
 tools/ql-contract/ contract test: the ql driver's raster jobs against brother_ql's
+tools/ssh-sim/     simulated ssh, ssh-keygen and ssh-keyscan with a computer behind them (setup assistant)
+tools/setup-test/  the setup assistant against a real SSH server in a Debian container with systemd
 tools/ptouch-build/ static ptouch-print for install.sh (workflow ptouch-print.yml publishes it)
 tools/ptouch-patches/ patches for ptouch-print, applied with PTOUCH_PATCHES=1
 tools/ptouch-fetch.sh ptouch-print's sources for the images: upstream, or a pinned tag from the fork

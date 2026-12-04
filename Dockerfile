@@ -34,7 +34,7 @@ LABEL org.opencontainers.image.title="Labeler" \
 RUN echo 'Acquire::Retries "5";' > /etc/apt/apt.conf.d/80-retries \
  && apt-get update \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-      php-cli libgd3 libusb-1.0-0 ca-certificates \
+      php-cli libgd3 libusb-1.0-0 ca-certificates openssh-client \
  && rm -rf /var/lib/apt/lists/* \
  && groupadd --gid 1000 labeler && useradd --uid 1000 --gid 1000 --no-create-home --shell /usr/sbin/nologin labeler \
  && mkdir -p /data && chown 1000:1000 /data
@@ -43,6 +43,8 @@ COPY --from=ptouch /usr/local/bin/ptouch-print /usr/local/bin/ptouch-print
 COPY --from=ptouch /doc/ /usr/share/doc/ptouch-print/
 COPY public /app/public
 COPY src /app/src
+# install.sh, probe.sh and askpass: what the setup assistant sends to printer computers
+COPY deploy /app/deploy
 COPY tools/ptouch-sim /app/tools/ptouch-sim
 COPY config.example.php LICENSE /app/
 # Labeler's license (MIT) and those of the bundled QR code and PDF libraries

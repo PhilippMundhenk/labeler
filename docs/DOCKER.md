@@ -36,7 +36,16 @@ look at them. Other simulated printers: `-e PTSIM_TAPE_MM=24 -e PTSIM_VERSION=1.
 
 ## Printer on another computer (recommended)
 
-The printer hangs on a small computer anywhere, the interface runs on your server:
+The printer hangs on a small computer anywhere, the interface runs on your server.
+
+**With the setup assistant (easiest):** start the container without `LABELER_PRINTER_URL`, open
+the interface, *Set up a printer…* (or printer details → *Set up printers…*), set a password for
+Labeler, and enter the computer (e.g. a Raspberry Pi with SSH switched on): host, user, password.
+The assistant installs the printer agent there and adds its printers; nothing to copy. The
+container needs to reach the computer on SSH (22) and the agent's port (8631). It keeps its SSH
+key and settings in `/data`.
+
+**By hand:**
 
 1. On the computer with the printer: `sudo sh install.sh --agent`
    ([INSTALL.md](INSTALL.md#printer-agent-printer-and-interface-on-different-computers)). It prints

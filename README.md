@@ -66,6 +66,12 @@ none yet** — the QL-570 is the test device; please report how yours does.
   printer support them; half cut, margin, cut after every n labels and high resolution with
   [patched ptouch-print](docs/PTOUCH-PRINT.md); download the label as PNG.
 - **Several printers** on one computer (ptouch-print 1.9): pick one in the printer details.
+- **Setup assistant**: *Set up printers…* asks for the computer the printer is plugged into
+  (host, user, password), connects over SSH, looks at what is there (printers plugged in, agent,
+  drivers) and installs or fixes what is missing: the printer agent in the interface's own
+  version, ptouch-print, the QL driver, printer access, the service. Its printers appear in the
+  interface. *Check again* later compares a computer with what it should have, e.g. after you
+  plug in a second printer. No SSH by hand; passwords are not stored (see SECURITY.md).
 - **P-touch and QL side by side**: with both kinds configured (`ptouch,ql`, or a list of printers
   and printer agents), a picker in the bar shows every printer with its state and media; the label
   follows the chosen printer's tape or DK media, and one printer prints while the other does too.
@@ -187,6 +193,7 @@ set the environment variable (in `labeler.service`: `Environment=`).
 | `icon_api` | `LABELER_ICON_API` | `https://api.iconify.design` | Iconify API the browser searches icons with; your own Iconify server, or empty to switch icons off |
 | `allowed_hosts` | `LABELER_ALLOWED_HOSTS` | empty | Without password and token the API answers only by IP address, `localhost` or a local name (`labeler`, `*.local`, `*.lan`, `*.home.arpa`, `*.internal`); further names, comma-separated, e.g. behind a reverse proxy; `*` for all |
 | `password` | `LABELER_PASSWORD` | empty | Password for the interface, plain or a `password_hash()` hash; empty: no login |
+| `setup_assistant` | `LABELER_SETUP_ASSISTANT` | `true` | The setup assistant that sets up printer computers over SSH; `false` switches it off |
 
 Without a password, anyone who can open the page can print. On a home network that is usually
 fine; otherwise set `password`. See [SECURITY.md](SECURITY.md).

@@ -165,6 +165,8 @@ need() {
 }
 
 base="php-cli curl ca-certificates"
+# the interface's setup assistant sets up printer computers over SSH
+[ "$AGENT" = 1 ] || base="$base openssh-client"
 [ -z "$ZIP" ] || base="$base unzip"
 # shellcheck disable=SC2086
 need $base

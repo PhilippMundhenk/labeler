@@ -72,4 +72,9 @@ return [
     // so that a foreign web page cannot use it through DNS rebinding. Other names you use, e.g.
     // behind a reverse proxy, comma-separated; "*" allows every name.
     'allowed_hosts' => '',
+
+    // The setup assistant (Printer details → Set up printers…): sets up computers with a printer
+    // over SSH from here, and checks them again later. It only works with a password for the
+    // interface. false switches it off.
+    'setup_assistant' => true,
 ];

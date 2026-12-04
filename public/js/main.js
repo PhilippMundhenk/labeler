@@ -6,6 +6,7 @@ import {
   BLOCK_NAMES, FONTS, defaultLabel, newBlock, newId, normalizeLabel, normalizePdf, pxToMm,
 } from './label.js';
 import { findCutouts, toGray, clampCrop, pxToMm as cropPxToMm } from './crop.js';
+import { initSetup, openSetup } from './setup.js';
 import { chosenMedia, mediaChoice, mediaChoices, mediaInfo, mediaName, printerMedia } from './media.js';
 import { renderLabel, renderHires, drawPreview, thumbnail } from './render.js';
 import { encodePng, toBase64 } from './png.js';
@@ -205,6 +206,9 @@ async function refreshStatus() {
     else $('#status-text').textContent = p && p.connected ? 'Printer not ready' : 'No printer';
   }
   $('#logout').hidden = !(state.status && state.status.password);
+  // the setup assistant: in the details, and in the notice while no printer is ready
+  $('#setup-open').hidden = !state.status;
+  $('#setup-notice').hidden = !state.status || Boolean(p && p.ready);
   updatePrinterPick();
   if (Boolean(state.status && state.status.shared_labels) !== sharedLabels()) savedLoading = refreshSaved();
   // when blocked, the overlay shows the error
@@ -1478,6 +1482,12 @@ async function init() {
     location.reload();
   });
   choosePrinter(load(STORE_PRINTER, ''));
+  initSetup({ refresh: () => refreshStatus() });
+  $('#setup-open').addEventListener('click', () => {
+    $('#details').close();
+    openSetup();
+  });
+  $('#setup-notice').addEventListener('click', () => openSetup());
   $('#printer-pick').addEventListener('change', (e) => {
     choosePrinter(e.target.value);
     refreshStatus();

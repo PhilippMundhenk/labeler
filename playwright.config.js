@@ -10,6 +10,9 @@ export const PASSWORD_PORT = 8100;
 export const QL_PORT = 8101;
 // a P-touch and a QL printer behind one interface (#147)
 export const MULTI_PORT = 8102;
+// the setup assistant (#154) with the simulated computer of tools/ssh-sim; 8631 stands in for
+// the printer agent it installs there
+export const SETUP_PORT = 8103;
 const MULTI_SOCKET = resolve(tmpdir(), `labeler-e2e-ql-${MULTI_PORT}.sock`);
 // the simulated Brother QL printer listens here (outside test-results, which is cleaned)
 const QL_SOCKET = resolve(tmpdir(), `labeler-e2e-ql-${QL_PORT}.sock`);
@@ -85,5 +88,22 @@ export default defineConfig({
       QLSIM_STATE: resolve(RUN, 'multi-ql-state.json'),
       QLSIM_OUT: resolve(RUN, 'multi-ql-printed'),
     },
+  }, {
+    command: `php -S 127.0.0.1:${SETUP_PORT} -t public src/router.php`,
+    url: `http://127.0.0.1:${SETUP_PORT}/api.php?action=health`,
+    reuseExistingServer: false,
+    env: {
+      PHP_CLI_SERVER_WORKERS: '4',
+      LABELER_DATA_DIR: resolve(RUN, 'data-setup'),
+      LABELER_PTOUCH_BIN: resolve(RUN, 'no-ptouch-print-here'),
+      LABELER_SSH_BIN: resolve(root, 'tools/ssh-sim'),
+      SSHSIM_STATE: resolve(RUN, 'ssh-state.json'),
+      SSHSIM_ROOT: resolve(RUN, 'ssh-pi'),
+    },
+  }, {
+    command: 'php -S 127.0.0.1:8631 -t public',
+    url: 'http://127.0.0.1:8631/api.php?action=health',
+    reuseExistingServer: false,
+    env: { LABELER_DATA_DIR: '', LABELER_PTOUCH_BIN: resolve(root, 'tools/ptouch-sim/ptouch-print') },
   }],
 });

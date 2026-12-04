@@ -23,6 +23,14 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Setup assistant: *Set up printers…* sets up a computer with a printer from the interface over
+  SSH: it confirms the host key, installs its own key with the password (not stored), looks at the
+  computer (agent, drivers, ptouch-print, Brother printers plugged in, service) and installs or
+  fixes what is missing with the interface's own version of the agent and install.sh, then adds
+  the computer's printers; *Check again* later, e.g. after plugging in a second printer. Only with
+  a password for the interface; a new installation asks for one. Settings written by the
+  interface live in `settings.json` in the data folder (`config.php` and the environment win).
+  New setting `setup_assistant`; the image and install.sh bring openssh-client (#154)
 - Postage and parcel labels from a PDF: an A4 PDF dropped onto the editor (or chosen in an image
   block) is drawn in the browser, and the part with the code is cut out by itself: between the
   four crop marks of a stamp, inside the frame of a parcel label, or the code with the text next

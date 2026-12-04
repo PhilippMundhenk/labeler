@@ -15,6 +15,7 @@ consequences; superseded records stay here with a note.
 | [0008](0008-ql-raster-in-php.md) | Brother QL printers are driven in PHP through the kernel's USB printer device |
 | [0009](0009-several-printers.md) | One interface serves several printers of different kinds, picked per request |
 | [0010](0010-pdf-in-the-browser.md) | PDFs are read in the browser with a bundled pdf.js; only the cut-out is kept |
+| [0011](0011-setup-assistant.md) | The interface sets up printer computers itself, over SSH |
 
 Adding a record: copy the template into `NNNN-short-title.md`, add a row here, and link it from
 [DESIGN.md](../DESIGN.md) where the decision matters.
