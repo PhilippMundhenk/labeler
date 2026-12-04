@@ -74,8 +74,10 @@ test('mistakes are explained: passwords, hosts, sudo', async ({ page }) => {
   await setPassword(page);
   await connect(page, 'nowhere', 'raspberry');
   await expect(page.locator('#setup-error')).toContainText('no SSH server answers at nowhere');
+  // without computers yet, back is the empty form again
   await page.locator('#setup-connect [data-setup-back]').click();
-  await page.locator('#setup-add').click();
+  await expect(page.locator('#setup-connect')).toBeVisible();
+  await expect(page.locator('#setup-host')).toHaveValue('');
 
   await connect(page, '127.0.0.1', 'wrong');
   await page.locator('#setup-connect-go').click(); // trust it

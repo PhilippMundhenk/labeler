@@ -44,6 +44,7 @@ status=$(api status '&printer=127-0-0-1-2222-ql')
 echo "$status" | grep -q '"driver":"ql"' || { echo "$status"; echo "FAIL: the agent's QL printer is not there"; exit 1; }
 echo "$status" | grep -q 'No Brother QL printer found'
 echo "$status" | grep -q '"reachable":true'
-post setup-probe "{$pi}" | grep -q '"ok":true' || { echo "FAIL: checking again finds something to do"; exit 1; }
+again=$(post setup-probe "{$pi}")
+echo "$again" | grep -q '"ok":true' || { echo "$again"; echo "FAIL: checking again finds something to do"; exit 1; }
 docker exec labeler-pi systemctl is-active labeler-agent
 echo "setup assistant test passed"
