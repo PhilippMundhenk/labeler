@@ -52,7 +52,7 @@ jobs:
       - name: PHP tests with 95 % line coverage per file
         run: docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/work" -w /work -e HOME=/tmp labeler-dev sh -c 'composer coverage > cov.txt 2>&1 || { cat cov.txt; grep -vE "^\s+(Methods|Lines|Classes):|^\s*$" cov.txt | tail -c 3000 | sed ":a;N;\$!ba;s/%/%25/g;s/\n/%0A/g" | sed "s/^/::error::/"; exit 1; }'
       - name: JS lint, unit and browser tests with 95 % line coverage per file
-        run: docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/work" -w /work -e HOME=/tmp -e CI=true labeler-dev npm test
+        run: docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/work" -w /work -e HOME=/tmp -e CI=true labeler-dev sh -c 'npm test > js.txt 2>&1 || { cat js.txt; grep -E "public/js|ERROR|Uncovered|%" js.txt | grep -v "100 |" | tail -c 3000 | sed ":a;N;\$!ba;s/%/%25/g;s/\n/%0A/g" | sed "s/^/::error::/"; exit 1; }'
       - name: Upload reports
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

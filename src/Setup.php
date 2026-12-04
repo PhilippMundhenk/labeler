@@ -128,7 +128,8 @@ final class Setup
         foreach (array_diff($probe['agent_drivers'], $wanted) as $driver) {
             $actions[] = ['id' => 'remove-' . $driver, 'text' => $driver === 'ql' ? 'Stop serving Brother QL printers' : 'Stop serving P-touch printers'];
         }
-        if ($probe['agent_version'] !== '' && $probe['service'] !== 'active' && $actions === []) {
+        $answers = $probe['agent_answers'] ?? $probe['service'] === 'active';
+        if ($probe['agent_version'] !== '' && !$answers && $actions === []) {
             $actions[] = ['id' => 'service', 'text' => 'Start the printer agent (it is ' . ($probe['service'] ?: 'not running') . ')'];
         }
         return ['drivers' => $wanted, 'actions' => $actions, 'ok' => $actions === []];
@@ -172,7 +173,12 @@ final class Setup
         if ($result['code'] !== 0) {
             throw new InvalidArgumentException(self::sshProblem($result['output']));
         }
-        return self::parseProbe($result['output']);
+        $probe = self::parseProbe($result['output']);
+        // what counts: does the agent answer this interface (systemctl may not answer a user)
+        if ($probe['agent_version'] !== '') {
+            $probe['agent_answers'] = (new Remote(self::agentUrl($host), '', 5))->call('GET', 'health')['status'] === 200;
+        }
+        return $probe;
     }
 
     /** What ssh's error means for the user. */

@@ -104,6 +104,8 @@ final class SetupTest extends TestCase
 
         $stopped = Setup::parseProbe("php=8.2\nagent_version=1.1.0\nagent_driver=ql\nservice=failed\ndone=1");
         $this->assertSame([['id' => 'service', 'text' => 'Start the printer agent (it is failed)']], Setup::plan($stopped, '1.1.0')['actions']);
+        $this->assertTrue(Setup::plan(['agent_answers' => true] + $stopped, '1.1.0')['ok'], 'it answers: systemctl only could not tell');
+        $this->assertFalse(Setup::plan(['agent_answers' => false, 'service' => 'active'] + $stopped, '1.1.0')['ok'], 'active, but it does not answer here');
 
         $this->expectException(InvalidArgumentException::class);
         Setup::plan(Setup::parseProbe('php=8.2'), '1.1.0');
