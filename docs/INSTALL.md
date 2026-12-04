@@ -72,6 +72,36 @@ curl -fsSL https://raw.githubusercontent.com/PhilippMundhenk/labeler/main/deploy
 Tested so far against the simulated printer (`tools/ql-sim`) and, byte for byte, against the
 print jobs of brother_ql; not yet on a real QL printer. The QL-570 is the test device.
 
+## Setup assistant: from the interface, without SSH by hand
+
+Once the interface runs (Docker, or `install.sh` on any computer), it can set up the computers
+with printers itself: printer details → *Set up printers…* (or *Set up a printer…* while there is
+none).
+
+1. A password for Labeler, if there is none yet: the assistant runs commands as root on other
+   computers, so it only works on an interface with a login.
+2. The computer: host name or IP address, SSH port, user, password. On first contact the
+   assistant shows the computer's SSH key fingerprint to confirm (compare with
+   `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` there). It installs its own SSH key there
+   with the password; the password is not stored, later checks use the key.
+3. What is there and what is missing: OS, PHP, printer agent and its version, ptouch-print, the
+   Brother printers plugged in (P-touch and QL), the service. You choose the kinds of printers;
+   the list says what will be done.
+4. *Apply* sends the printer agent from the interface (the same version), runs `install.sh
+   --agent --driver …` there with sudo (its password is asked when sudo needs one; Raspberry Pi
+   OS's user does not), and adds the computer's printers to the interface's printer list. The log
+   shows each step; it runs on even if the browser is closed.
+
+Later, *Check again* compares a computer with what it should have, e.g. after plugging in a QL
+next to the P-touch, after an update of the interface, or when the agent stopped, and fixes it the
+same way. *Forget* removes it from the interface (nothing is uninstalled there).
+
+What the assistant writes lives in `settings.json` in the data folder (the printer list, the
+password's hash, the computers); `config.php` and environment variables still win. The SSH key
+and the known host keys are in `ssh/` there. The interface needs `ssh` (openssh-client; the
+container has it, `install.sh` installs it) and has to reach the computer on its SSH port and on
+the agent's port 8631. `setup_assistant` set to `false` switches it off.
+
 ## A P-touch and a QL printer together
 
 One interface can serve both: `--driver ptouch,ql` (picked by itself when both are plugged in)

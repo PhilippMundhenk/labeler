@@ -75,6 +75,13 @@ final class Api
             'label-save' => ['POST', 'labelSave'],
             'label-delete' => ['POST', 'labelDelete'],
             'logout' => ['POST', 'logout'],
+            'setup' => ['GET', 'setup'],
+            'setup-password' => ['POST', 'setupPassword'],
+            'setup-scan' => ['POST', 'setupScan'],
+            'setup-probe' => ['POST', 'setupProbe'],
+            'setup-apply' => ['POST', 'setupApply'],
+            'setup-job' => ['GET', 'setupJob'],
+            'setup-forget' => ['POST', 'setupForget'],
         ];
         if (!isset($routes[$action])) {
             return Response::json(404, ['error' => 'unknown action']);
@@ -101,6 +108,9 @@ final class Api
         }
         if ($handler === 'login') {
             return $this->login($body, $secure);
+        }
+        if (strpos($action, 'setup') === 0) {
+            return $this->setupAction($action, $handler, $query, $body, $contentType, $secure);
         }
         if ($handler === 'logout') {
             return Response::json(200, ['ok' => true], ['Set-Cookie' => Session::cookie('', $secure, 0)]);
@@ -136,6 +146,159 @@ final class Api
             return $this->font($query['file'] ?? '');
         }
         return $this->$handler();
+    }
+
+    /** Where the simulated ssh is for the tests; empty: OpenSSH from PATH. */
+    public static string $sshBin = '';
+
+    /** @param array<string, string> $query */
+    private function setupAction(string $action, string $handler, array $query, string $body, string $contentType, bool $secure): Response
+    {
+        if (!$this->config->get('setup_assistant')) {
+            return Response::json(403, ['error' => 'the setup assistant is switched off (setup_assistant)']);
+        }
+        $root = dirname(__DIR__);
+        if ($handler === 'setup') {
+            $setup = new Setup($this->config, $root, new Ssh((string) $this->config->get('data_dir'), $root, self::$sshBin));
+            return Response::json(200, [
+                'password' => $this->session->enabled(),
+                'writable' => (new Settings((string) $this->config->get('data_dir')))->enabled(),
+                'version' => Config::VERSION,
+                'hosts' => $this->session->enabled() ? array_values($setup->hosts()) : [],
+            ]);
+        }
+        $request = [];
+        if ($handler !== 'setupJob') {
+            if (stripos($contentType, 'application/json') !== 0) {
+                return Response::json(415, ['error' => 'send application/json']);
+            }
+            $request = json_decode($body, true);
+            if (!is_array($request)) {
+                return Response::json(400, ['error' => 'expected a JSON object']);
+            }
+        }
+        if ($handler === 'setupPassword') {
+            return $this->setupPassword($request, $secure);
+        }
+        if (!$this->session->enabled()) {
+            // it can run commands as root on other computers: never on an interface without a password
+            return Response::json(403, ['error' => 'set a password for Labeler first', 'password_needed' => true]);
+        }
+        $setup = new Setup($this->config, $root, new Ssh((string) $this->config->get('data_dir'), $root, self::$sshBin));
+        try {
+            return $this->$handler($setup, $request, $query);
+        } catch (InvalidArgumentException $e) {
+            return Response::json(422, ['error' => $e->getMessage()]);
+        }
+    }
+
+    /** @param array<string, mixed> $request */
+    private function setupPassword(array $request, bool $secure): Response
+    {
+        if ($this->session->enabled()) {
+            return Response::json(409, ['error' => 'Labeler has a password already']);
+        }
+        $password = is_string($request['password'] ?? null) ? $request['password'] : '';
+        if (strlen($password) < 8) {
+            return Response::json(422, ['error' => 'the password needs at least 8 characters']);
+        }
+        $hash = password_hash($password, PASSWORD_DEFAULT);
+        $settings = new Settings((string) $this->config->get('data_dir'));
+        if (!$settings->update(static function (array $s) use ($hash): array {
+            $s['password'] = $hash;
+            return $s;
+        })) {
+            return Response::json(500, ['error' => 'the data folder is not writable']);
+        }
+        $session = new Session($hash, (string) $this->config->get('data_dir'));
+        return Response::json(200, ['ok' => true], ['Set-Cookie' => Session::cookie($session->issue(time()), $secure, Session::LIFETIME)]);
+    }
+
+    /**
+     * @param array<string, mixed> $r
+     * @return array{0: string, 1: int, 2: string}
+     */
+    private static function target(array $r): array
+    {
+        $host = trim((string) ($r['host'] ?? ''));
+        $port = (int) ($r['port'] ?? 22);
+        $user = trim((string) ($r['user'] ?? ''));
+        Ssh::check($host, $port, $user === '' ? 'x' : $user);
+        return [$host, $port, $user];
+    }
+
+    /** @param array<string, mixed> $r */
+    private function setupScan(Setup $setup, array $r): Response
+    {
+        [$host, $port] = self::target($r);
+        $scan = $setup->ssh()->scan($host, $port);
+        return Response::json(200, ['fingerprint' => $scan['fingerprint'], 'known' => $setup->ssh()->known($host, $port)]);
+    }
+
+    /**
+     * Trusts the host key the user confirmed (scanned again here: the browser's copy is not
+     * trusted), installs this interface's key with the password, looks at the computer.
+     *
+     * @param array<string, mixed> $r
+     */
+    private function setupProbe(Setup $setup, array $r): Response
+    {
+        [$host, $port, $user] = self::target($r);
+        $fingerprint = (string) ($r['fingerprint'] ?? '');
+        if ($fingerprint !== '') {
+            $scan = $setup->ssh()->scan($host, $port);
+            if ($scan['fingerprint'] !== $fingerprint) {
+                return Response::json(409, ['error' => 'the SSH host key changed while you looked at it: start again']);
+            }
+            $setup->ssh()->trust($host, $port, $scan['keys']);
+        } elseif (!$setup->ssh()->known($host, $port)) {
+            return Response::json(409, ['error' => 'confirm the SSH host key first']);
+        }
+        $password = (string) ($r['password'] ?? '');
+        if ($password !== '') {
+            $key = $setup->ssh()->installKey($host, $port, $user, $password);
+            if ($key['code'] !== 0) {
+                return Response::json(422, ['error' => Setup::sshProblem($key['output'])]);
+            }
+        }
+        $probe = $setup->probe($host, $port, $user);
+        $drivers = isset($r['drivers']) && is_array($r['drivers']) ? array_map('strval', $r['drivers']) : null;
+        return Response::json(200, [
+            'host_id' => Setup::hostId($host, $port),
+            'probe' => $probe,
+            'plan' => Setup::plan($probe, Config::VERSION, $drivers),
+            'known' => isset($setup->hosts()[Setup::hostId($host, $port)]),
+        ]);
+    }
+
+    /** @param array<string, mixed> $r */
+    private function setupApply(Setup $setup, array $r): Response
+    {
+        [$host, $port, $user] = self::target($r);
+        $drivers = array_values(array_intersect(['ptouch', 'ql'], array_map('strval', (array) ($r['drivers'] ?? []))));
+        if ($drivers === []) {
+            return Response::json(422, ['error' => 'choose at least one kind of printer']);
+        }
+        $id = $setup->createJob(['host' => $host, 'port' => $port, 'user' => $user, 'drivers' => $drivers]);
+        $setup->start($id, (string) ($r['sudo_password'] ?? ''), self::$sshBin);
+        return Response::json(202, ['job' => $id]);
+    }
+
+    /**
+     * @param array<string, mixed> $r
+     * @param array<string, string> $query
+     */
+    private function setupJob(Setup $setup, array $r, array $query): Response
+    {
+        $job = $setup->job((string) ($query['job'] ?? ''));
+        return $job === null ? Response::json(404, ['error' => 'no such job']) : Response::json(200, $job);
+    }
+
+    /** @param array<string, mixed> $r */
+    private function setupForget(Setup $setup, array $r): Response
+    {
+        $setup->forget((string) ($r['host_id'] ?? ''));
+        return Response::json(200, ['ok' => true]);
     }
 
     private function labels(): Response

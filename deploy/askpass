@@ -1,0 +1,4 @@
+#!/bin/sh
+# SSH_ASKPASS helper of the setup assistant: ssh runs it to get the password, which the
+# interface passes in the environment of that one ssh run; it is never written anywhere.
+printf '%s\n' "$LABELER_SSH_PASSWORD"

@@ -165,6 +165,8 @@ need() {
 }
 
 base="php-cli curl ca-certificates"
+# the interface's setup assistant sets up printer computers over SSH
+[ "$AGENT" = 1 ] || base="$base openssh-client"
 [ -z "$ZIP" ] || base="$base unzip"
 # shellcheck disable=SC2086
 need $base
@@ -392,6 +394,8 @@ if [ "$WRITE_DRIVER" = 1 ]; then
   fi
 fi
 echo "printer driver: $DRIVER"
+# readable for everyone (config.php is not: it holds the password or token), for the setup assistant
+echo "$DRIVER" > "$DIR/printer-driver"
 
 # config.php holds the password and tokens: readable only by root and the service
 if [ -f "$DIR/config.php" ]; then
@@ -401,6 +405,7 @@ fi
 
 if [ "$SERVICE" = 1 ]; then
   say "Setting up printer access and the service"
+  mkdir -p /etc/udev/rules.d   # a container without udev has none; the Pi has
   cp "$DIR/deploy/99-labeler-ptouch.rules" /etc/udev/rules.d/
   udevadm control --reload-rules 2>/dev/null && udevadm trigger --subsystem-match=usb --subsystem-match=usbmisc 2>/dev/null || true
   sed -e "s#/opt/$NAME#$DIR#g" -e "s#0.0.0.0:[0-9]*#0.0.0.0:$PORT#" "$DIR/deploy/$NAME.service" > "/etc/systemd/system/$NAME.service"

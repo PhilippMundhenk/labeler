@@ -13,8 +13,8 @@ export const setPrinter = (value) => {
 };
 export const currentPrinter = () => printer;
 
-async function call(action, options = {}, target = printer) {
-  const query = `action=${encodeURIComponent(action)}${target ? `&printer=${encodeURIComponent(target)}` : ''}${serial ? `&serial=${encodeURIComponent(serial)}` : ''}`;
+async function call(action, options = {}, target = printer, extra = '') {
+  const query = `action=${encodeURIComponent(action)}${target ? `&printer=${encodeURIComponent(target)}` : ''}${serial ? `&serial=${encodeURIComponent(serial)}` : ''}${extra}`;
   try {
     const res = await fetch(`api.php?${query}`, { cache: 'no-store', ...options });
     let data = {};
@@ -41,6 +41,10 @@ export const getLabels = () => call('labels');
 export const saveLabel = (name, label) => post('label-save', { name, label });
 export const deleteLabel = (name) => post('label-delete', { name });
 export const logout = () => post('logout', {});
+// setup assistant (#154)
+export const getSetup = () => call('setup', {}, '');
+export const setupPost = (action, body) => call(action, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }, '');
+export const getSetupJob = (id) => call('setup-job', {}, '', `&job=${encodeURIComponent(id)}`);
 export const fontUrl = (file) => `api.php?action=font&file=${encodeURIComponent(file)}`;
 
 /** Prints on `target`, the printer the job was started on, even if another is chosen meanwhile. */

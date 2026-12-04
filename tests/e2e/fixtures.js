@@ -28,6 +28,13 @@ export function setQl(state) {
   writeFileSync(resolve(RUN, 'ql-state.json'), JSON.stringify(state));
 }
 
+/** The setup assistant's server from scratch, and the simulated computer behind SSH. */
+export function resetSetup(sshState = {}) {
+  rmSync(resolve(RUN, 'data-setup'), { recursive: true, force: true });
+  rmSync(resolve(RUN, 'ssh-pi'), { recursive: true, force: true });
+  writeFileSync(resolve(RUN, 'ssh-state.json'), JSON.stringify(sshState));
+}
+
 /** State of the two simulated printers of the server with both kinds (#147). */
 export function setMulti(ptouch, ql) {
   writeFileSync(resolve(RUN, 'multi-sim-state.json'), JSON.stringify(ptouch));

@@ -310,3 +310,14 @@ dialog::backdrop { background: #0008; }
 /* the printer picker beside the status chip, when the server has several printers (#147) */
 #printer-pick { margin-left: auto; appearance: auto; max-width: 46vw; }
 #printer-pick option { color: #000; background: #fff; }
+/* cut-out of a PDF page in an image block (#152) */
+.pdf-cut { display: grid; gap: 8px; }
+.pdf-cut .row .field { flex: 1 1 90px; min-width: 90px; }
+/* setup assistant (#154) */
+#setup-dialog { width: min(640px, 94vw); }
+.setup-hosts, .setup-actions { list-style: none; margin: 0 0 12px; padding: 0; display: grid; gap: 8px; }
+.setup-hosts li { display: flex; gap: 8px; align-items: center; justify-content: space-between; flex-wrap: wrap; padding: 8px 10px; border: 1px solid var(--line, #ccc); border-radius: 8px; }
+.setup-actions li::before { content: "→ "; }
+.setup-actions li.ok::before { content: "✓ "; color: #2e7d32; }
+.setup-log { max-height: 40vh; overflow: auto; white-space: pre-wrap; font-size: 12px; background: color-mix(in srgb, currentColor 6%, transparent); padding: 8px; border-radius: 6px; }
+.setup-drivers { border: 0; padding: 0; margin: 0 0 8px; display: flex; gap: 16px; flex-wrap: wrap; }

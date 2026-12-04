@@ -25,6 +25,17 @@ response within a week.
   plain HTTP: use TLS (reverse proxy) or a VPN between networks you do not trust.
 - The interface forwards to `printer_url` only (http/https, no redirects followed); keep its
   `printer_token` out of shared files like any other secret.
+- The setup assistant runs commands as root on computers you name, with credentials you type in.
+  It only works on an interface with a password (a fresh one asks to set one first: whoever opens
+  a new installation first sets it), only for a logged-in session or the access token, and can be
+  switched off (`setup_assistant`). Passwords for SSH and sudo go to `ssh` through SSH_ASKPASS and
+  to sudo on standard input, only in the environment of the process that uses them; they are
+  never written to disk or logs, and the agent's token is kept out of the job log. The interface
+  has its own SSH key (`ssh/id_ed25519` in the data folder, readable only by the service) and adds
+  it to the user's `authorized_keys` there; remove that line to revoke it. Host keys are confirmed
+  by the user on first contact and then checked strictly. Host, port and user are validated and
+  passed as arguments, the remote commands are fixed strings in the code; what varies (the files,
+  the key) goes in through standard input.
 - The document root must be `public/`. `src/`, `config.php` and the data folder are outside it on
   purpose.
 - The server never passes user input through a shell. It runs ptouch-print with an argument list,
