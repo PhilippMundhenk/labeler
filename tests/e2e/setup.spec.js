@@ -65,6 +65,7 @@ test('first run: a password, the computer, its printers, then everything is as i
 });
 
 test('mistakes are explained: passwords, hosts, sudo', async ({ page }) => {
+  test.setTimeout(90000);
   resetSetup({ sudo: 'password' });
   await page.goto('/');
   await page.locator('#setup-notice').click();

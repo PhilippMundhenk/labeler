@@ -321,7 +321,10 @@ final class Setup
             }
             $log('The printer agent answers.');
             $job['state'] = 'done';
-            $job['result'] = ['printers' => $printers];
+            // the browser gets names, not the agent's token
+            $job['result'] = ['printers' => array_map(static function (array $p): array {
+                return ['id' => $p['id'], 'name' => $p['name']];
+            }, $printers)];
         } catch (InvalidArgumentException $e) {
             $job['state'] = 'failed';
             $job['result'] = ['error' => $e->getMessage()];

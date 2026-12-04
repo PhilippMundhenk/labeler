@@ -14,7 +14,10 @@ val php "$(php -r 'echo PHP_VERSION;' 2>/dev/null)"
 if sudo -n true 2>/dev/null; then val sudo yes; else val sudo password; fi
 version_of() { sed -n "s/.*VERSION = '\([^']*\)'.*/\1/p" "$1/src/Config.php" 2>/dev/null; }
 val agent_version "$(version_of /opt/labeler-agent)"
-val agent_driver "$(sed -n "s/.*'printer_driver' *=> *'\([a-z,]*\)'.*/\1/p" /opt/labeler-agent/config.php 2>/dev/null | head -n 1)"
+# install.sh writes the drivers into printer-driver; config.php itself is not readable for us
+driver=$(cat /opt/labeler-agent/printer-driver 2>/dev/null) || driver=
+[ -n "$driver" ] || driver=$(sed -n "s/.*'printer_driver' *=> *'\([a-z,]*\)'.*/\1/p" /opt/labeler-agent/config.php 2>/dev/null | head -n 1)
+val agent_driver "$driver"
 val interface_version "$(version_of /opt/labeler)"
 val ptouch_print "$(ptouch-print --version 2>/dev/null | head -n 1)"
 state=$(systemctl is-active labeler-agent 2>/dev/null) || true

@@ -394,6 +394,8 @@ if [ "$WRITE_DRIVER" = 1 ]; then
   fi
 fi
 echo "printer driver: $DRIVER"
+# readable for everyone (config.php is not: it holds the password or token), for the setup assistant
+echo "$DRIVER" > "$DIR/printer-driver"
 
 # config.php holds the password and tokens: readable only by root and the service
 if [ -f "$DIR/config.php" ]; then

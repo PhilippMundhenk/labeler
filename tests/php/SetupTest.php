@@ -359,6 +359,7 @@ final class SetupTest extends TestCase
                 usleep(100000);
             }
             $this->assertSame('done', $job['state'], (string) json_encode($job));
+            $this->assertSame([['id' => '127-0-0-1-ql', 'name' => 'Brother QL on 127.0.0.1']], $job['result']['printers'], 'no token for the browser');
             $this->assertSame(404, $this->call($api, 'GET', 'setup-job', [], ['job' => 'x'], $cookie)[0]);
             [, $body] = $this->call($api, 'GET', 'setup', [], [], $cookie);
             $this->assertSame(['127.0.0.1'], array_column($body['hosts'], 'id'));
