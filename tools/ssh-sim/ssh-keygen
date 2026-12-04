@@ -1,0 +1,11 @@
+#!/usr/bin/env php
+<?php
+
+// Simulated ssh-keygen (see README.md in this folder).
+
+declare(strict_types=1);
+
+require __DIR__ . '/Sim.php';
+
+$sim = new Labeler\Sim\SshSim((string) getenv('SSHSIM_STATE'), (string) (getenv('SSHSIM_ROOT') ?: sys_get_temp_dir() . '/labeler-ssh-sim'));
+exit($sim->keygen(array_slice($argv, 1)));

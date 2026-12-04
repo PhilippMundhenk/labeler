@@ -32,6 +32,13 @@ abstract class TestCase extends Base
         return dirname(__DIR__, 2) . '/tools/ptouch-sim/ptouch-print';
     }
 
+    /** An environment variable for subprocesses, removed after the test. */
+    protected function env(string $name, string $value): void
+    {
+        putenv($name . '=' . $value);
+        $this->envSet[] = $name;
+    }
+
     /** Simulator state for the subprocesses started by the code under test. */
     protected function simulate(array $state): void
     {

@@ -66,6 +66,9 @@ final class Config
             // local names (one word, .local, .lan, .home.arpa, .internal), against DNS
             // rebinding. Further host names, comma-separated, e.g. "labels.example.org"; "*" allows all.
             'allowed_hosts' => '',
+            // The setup assistant: sets up printer computers over SSH from the interface (needs
+            // a password for the interface). false switches it off.
+            'setup_assistant' => true,
         ];
     }
 
@@ -108,6 +111,15 @@ final class Config
             $values[$key] = trim((string) $values[$key]);
         }
         $values['printer_driver'] = strtolower($values['printer_driver']) ?: 'ptouch';
+        $values['setup_assistant'] = filter_var($values['setup_assistant'], FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE) ?? true;
+        // what the setup assistant set, where config.php and the environment leave it empty
+        $set = (new Settings((string) $values['data_dir']))->all();
+        if ($values['printers'] === [] && is_array($set['printers'] ?? null)) {
+            $values['printers'] = $set['printers'];
+        }
+        if ($values['password'] === '' && is_string($set['password'] ?? null)) {
+            $values['password'] = $set['password'];
+        }
         if (!preg_match('#^https?://[^\s"\'<>?\#]+$#', $values['printer_url'])) {
             $values['printer_url'] = '';
         }
