@@ -6,7 +6,7 @@ set -eu
 cd "$(dirname "$0")/.."
 image=${1:-debian:bookworm}
 MSYS_NO_PATHCONV=1 docker run --rm -v "$PWD:/src:ro" "$image" sh -euc '
-  apt-get update -qq && apt-get install -y -qq zip tar >/dev/null
+  apt-get update -qq -o Acquire::Retries=5 && apt-get install -y -qq -o Acquire::Retries=5 zip tar >/dev/null
   mkdir /tmp/repo
   tar -C /src --exclude=./node_modules --exclude=./vendor --exclude=./test-results --exclude=./build --exclude=./coverage -cf - . | tar -C /tmp/repo -xf -
   cd /tmp/repo
@@ -62,5 +62,34 @@ MSYS_NO_PATHCONV=1 docker run --rm -v "$PWD:/src:ro" "$image" sh -euc '
   sh deploy/install.sh --uninstall --purge >/dev/null
   sh deploy/install.sh --uninstall --agent --purge >/dev/null
   test ! -e /opt/labeler && test ! -e /opt/labeler-agent && test ! -e /usr/local/bin/ptouch-print
+
+  # Brother QL printer: nothing is compiled or downloaded, the driver goes into config.php and
+  # stays on updates; --driver ptouch switches back
+  sh deploy/install.sh --zip build/labeler-0.0.0-test.zip --no-service --driver ql > /tmp/ql.txt
+  grep -q "ptouch-print is not needed" /tmp/ql.txt
+  ! grep -q "Installing packages" /tmp/ql.txt
+  test ! -e /usr/local/bin/ptouch-print
+  grep -q "'"'"'printer_driver'"'"' => '"'"'ql'"'"'" /opt/labeler/config.php
+  test "$(stat -c "%a %U:%G" /opt/labeler/config.php)" = "640 root:labeler"
+  sh deploy/install.sh --zip build/labeler-0.0.0-test.zip --no-service | grep -q "printer driver: ql"
+  su -s /bin/sh labeler -c "php -S 127.0.0.1:8082 -t /opt/labeler/public" >/dev/null 2>&1 &
+  for i in $(seq 1 30); do curl -fsS http://127.0.0.1:8082/api.php?action=health >/dev/null 2>&1 && break; sleep 0.3; done
+  status=$(curl -fsS http://127.0.0.1:8082/api.php?action=status)
+  echo "$status" | grep -q "\"driver\":\"ql\""
+  echo "$status" | grep -q "No Brother QL printer found"
+  if sh deploy/install.sh --driver laser 2>/dev/null; then echo "FAIL: unknown driver accepted"; exit 1; fi
+  sh deploy/install.sh --agent --zip build/labeler-agent-0.0.0-test.zip --no-service --driver ql > /tmp/qlagent.txt
+  grep -q "TOKEN=" /tmp/qlagent.txt
+  grep -q "'"'"'printer_driver'"'"' => '"'"'ql'"'"', '"'"'token'"'"' => '"'"'[0-9a-f]" /opt/labeler-agent/config.php
+  # both kinds in one interface (#147): ptouch-print comes back (ready-made build), the list stays
+  sh deploy/install.sh --zip build/labeler-0.0.0-test.zip --no-service --driver ql,ptouch > /tmp/both.txt
+  grep -q "printer driver: ptouch,ql" /tmp/both.txt
+  test -x /usr/local/bin/ptouch-print
+  grep -q "'"'"'printer_driver'"'"' => '"'"'ptouch,ql'"'"'" /opt/labeler/config.php
+  sh deploy/install.sh --zip build/labeler-0.0.0-test.zip --no-service | grep -q "printer driver: ptouch,ql"
+  su -s /bin/sh labeler -c "php -S 127.0.0.1:8083 -t /opt/labeler/public" >/dev/null 2>&1 &
+  for i in $(seq 1 30); do curl -fsS http://127.0.0.1:8083/api.php?action=health >/dev/null 2>&1 && break; sleep 0.3; done
+  curl -fsS http://127.0.0.1:8083/api.php?action=overview | grep -q "No Brother QL printer found"
+  curl -fsS "http://127.0.0.1:8083/api.php?action=status&printer=ptouch" | grep -q "\"printer_id\":\"ptouch\",\"printer_name\":\"P-touch\""
   echo "install test passed"
 '

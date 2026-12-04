@@ -26,6 +26,17 @@ the small computer the printer hangs on.
  preview canvas (tape colour from --info) ◀── status ─── │
 ```
 
+What the label is printed on comes from `media.js`: P-Touch tape (height from the tape width,
+length from the content) or Brother DK media with the `ql` driver: a continuous roll behaves like
+tape with a shortest label, a die-cut label has a fixed length, and content longer than that is
+flagged instead of cut off. Without a printer, the same list lets the user design for any tape or
+DK media.
+
+PDFs (postage, parcel labels) are drawn in the browser too, with pdf.js (`public/lib`, loaded
+only when a PDF is opened, [ADR 0010](adr/0010-pdf-in-the-browser.md)): `pdf.js` renders a page
+at 300 dpi, `crop.js` finds the part with a code on it, and the image block keeps that cut-out
+as its picture, with the page and the cut-out in mm so it can print at its original size.
+
 Icons are searched and downloaded by the browser from an Iconify API (`icon_api`); the SVG of
 the chosen icon is stored in the label and rendered like an image, so neither the Pi nor printing
 depend on that service.
@@ -37,11 +48,22 @@ Server side, `src/`:
 | `bootstrap.php` | loads the classes and `Config` for `public/api.php` |
 | `Api.php` | the JSON API ([API.md](API.md)): routing, access (token, password), checks, answers |
 | `Config.php` | settings: defaults, `config.php`, `LABELER_*` environment variables |
-| `PtouchPrint.php` | runs ptouch-print, reads its version, `--help` and `--info`, explains printer errors |
+| `Driver.php` | what the API needs from a printer: version, features, printers, info, print ([ADR 0007](adr/0007-printer-drivers.md)) |
+| `Drivers.php` | creates the driver named by `printer_driver` |
+| `Target.php` | one printer of the interface: id, name, a driver or a printer agent |
+| `Targets.php` | the printers from `printers`, `printer_url` or `printer_driver` ([ADR 0009](adr/0009-several-printers.md)) |
+| `PtouchPrint.php` | the `ptouch` driver: runs ptouch-print, reads its version, `--help` and `--info`, explains printer errors |
+| `QlRaster.php` | Brother's QL raster protocol: DK media and models, the print job, the status answer |
+| `QlPrint.php` | the `ql` driver: finds QL printers in `/dev/usb` and sysfs, asks for the status, prints ([ADR 0008](adr/0008-ql-raster-in-php.md)) |
+| `UnknownDriver.php` | stands in for a misspelt `printer_driver`: the status says so, nothing prints |
 | `Process.php` | starts a program with an argument list (no shell) and a time limit |
 | `Png.php` | checks an uploaded label PNG (size, height against the tape) |
 | `Log.php` | the print log in the data folder |
 | `Labels.php` | labels saved on the server (`labels.json`, file lock, limits) |
+| `Settings.php` | settings the interface changes itself (setup assistant), `settings.json` in the data folder |
+| `Ssh.php` | SSH to printer computers with OpenSSH (key, known hosts, password through SSH_ASKPASS) |
+| `Setup.php` and `setup-worker.php` | the setup assistant: probe, plan, upload, install, register printers ([ADR 0011](adr/0011-setup-assistant.md)) |
+| `Tar.php` | a tar archive in memory: the agent's files for the upload |
 | `Session.php` | the login cookie (HMAC-signed, no server-side state) |
 | `Remote.php` | HTTP client for a printer agent (`printer_url`) |
 | `Response.php` | an HTTP answer (status, headers, body) |
@@ -89,6 +111,11 @@ See the [architecture decision records](adr/README.md):
 4. [0004](adr/0004-php-built-in-server.md) PHP's built-in server under systemd is the default deployment.
 5. [0005](adr/0005-labels-in-the-browser.md) Saved labels live in the browser's storage.
 6. [0006](adr/0006-printer-agent.md) A printer agent with an access token lets the interface run elsewhere.
+7. [0007](adr/0007-printer-drivers.md) Printers are drivers behind one small interface, chosen in the config.
+8. [0008](adr/0008-ql-raster-in-php.md) Brother QL printers are driven in PHP through the kernel's USB printer device.
+9. [0009](adr/0009-several-printers.md) One interface serves several printers of different kinds, picked per request.
+10. [0010](adr/0010-pdf-in-the-browser.md) PDFs are read in the browser with a bundled pdf.js; only the cut-out is kept.
+11. [0011](adr/0011-setup-assistant.md) The interface sets up printer computers itself, over SSH.
 
 ## Limits and open questions
 

@@ -15,12 +15,15 @@
         <include>
             <directory suffix=".php">src</directory>
             <directory suffix=".php">tools/ptouch-sim</directory>
+            <directory suffix=".php">tools/ql-sim</directory>
         </include>
         <exclude>
             <!-- loaded by the autoloader before coverage starts; only require_once lines -->
             <file>src/bootstrap.php</file>
             <!-- runs inside php -S for every request; StaticFiles holds its logic -->
             <file>src/router.php</file>
+            <!-- a detached process of the setup assistant; Setup::run() holds its logic -->
+            <file>src/setup-worker.php</file>
         </exclude>
     </coverage>
 </phpunit>

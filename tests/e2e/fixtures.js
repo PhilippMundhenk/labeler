@@ -23,6 +23,32 @@ export function printed() {
     .map((f) => ({ ...JSON.parse(readFileSync(resolve(dir, f), 'utf8')), png: resolve(dir, f.replace('.json', '.png')) }));
 }
 
+/** State of the simulated Brother QL printer (tools/ql-sim). */
+export function setQl(state) {
+  writeFileSync(resolve(RUN, 'ql-state.json'), JSON.stringify(state));
+}
+
+/** The setup assistant's server from scratch, and the simulated computer behind SSH. */
+export function resetSetup(sshState = {}) {
+  rmSync(resolve(RUN, 'data-setup'), { recursive: true, force: true });
+  rmSync(resolve(RUN, 'ssh-pi'), { recursive: true, force: true });
+  writeFileSync(resolve(RUN, 'ssh-state.json'), JSON.stringify(sshState));
+}
+
+/** State of the two simulated printers of the server with both kinds (#147). */
+export function setMulti(ptouch, ql) {
+  writeFileSync(resolve(RUN, 'multi-sim-state.json'), JSON.stringify(ptouch));
+  writeFileSync(resolve(RUN, 'multi-ql-state.json'), JSON.stringify(ql));
+}
+
+/** Labels of a simulated printer: `dir` is ql-printed, multi-printed or multi-ql-printed. */
+export function qlPrinted(dir = 'ql-printed') {
+  dir = resolve(RUN, dir);
+  mkdirSync(dir, { recursive: true });
+  return readdirSync(dir).filter((f) => f.endsWith('.json')).sort()
+    .map((f) => ({ ...JSON.parse(readFileSync(resolve(dir, f), 'utf8')), png: resolve(dir, f.replace('.json', '.png')) }));
+}
+
 export function clearPrinted() {
   rmSync(resolve(RUN, 'printed'), { recursive: true, force: true });
   mkdirSync(resolve(RUN, 'printed'), { recursive: true });
@@ -33,7 +59,10 @@ export const test = base.extend({
   // eslint-disable-next-line no-empty-pattern
   reset: [async ({}, use) => {
     setSim({});
+    setQl({});
+    setMulti({}, {});
     clearPrinted();
+    for (const dir of ['ql-printed', 'multi-printed', 'multi-ql-printed']) rmSync(resolve(RUN, dir), { recursive: true, force: true });
     rmSync(resolve(RUN, 'data/print-log.json'), { force: true });
     rmSync(resolve(RUN, 'data/labels.json'), { force: true });
     await use();

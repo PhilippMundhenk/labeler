@@ -19,7 +19,10 @@ final class Api
     ];
 
     private Config $config;
-    private PtouchPrint $printer;
+    /** @var list<Target> */
+    private array $targets;
+    private Target $target;
+    private Driver $printer;
     private Log $log;
     private ?Remote $remote;
     private Session $session;
@@ -27,14 +30,25 @@ final class Api
     /** Delay after a wrong password, against guessing; tests set it to 0. */
     public static int $loginDelayMs = 1000;
 
-    public function __construct(Config $config, ?PtouchPrint $printer = null, ?Log $log = null)
+    public function __construct(Config $config, ?Driver $printer = null, ?Log $log = null)
     {
         $this->config = $config;
         $this->log = $log ?? new Log((string) $config->get('data_dir'), (int) $config->get('log_entries'));
-        $this->printer = $printer ?? PtouchPrint::fromConfig($config, $this->log);
-        $url = (string) $config->get('printer_url');
-        $this->remote = $url === '' ? null : new Remote($url, (string) $config->get('printer_token'), (int) $config->get('timeout'));
+        $this->targets = $printer !== null
+            ? [new Target($printer->name(), $printer->name(), $printer)]
+            : Targets::fromConfig($config);
+        $this->select($this->targets[0]);
         $this->session = new Session((string) $config->get('password'), (string) $config->get('data_dir'));
+    }
+
+    private function select(Target $target): void
+    {
+        $this->target = $target;
+        $this->remote = $target->remote;
+        // an agent's own driver is unknown here: the configured one (the first) stands in for
+        // answers without the agent
+        $first = trim(explode(',', (string) $this->config->get('printer_driver'))[0]);
+        $this->printer = $target->driver ?? Drivers::create($this->config->with(['printer_driver' => $first]));
     }
 
     /**
@@ -55,11 +69,19 @@ final class Api
             'font' => ['GET', 'font'],
             'log' => ['GET', 'log'],
             'printers' => ['GET', 'printers'],
+            'overview' => ['GET', 'overview'],
             'login' => ['POST', 'login'],
             'labels' => ['GET', 'labels'],
             'label-save' => ['POST', 'labelSave'],
             'label-delete' => ['POST', 'labelDelete'],
             'logout' => ['POST', 'logout'],
+            'setup' => ['GET', 'setup'],
+            'setup-password' => ['POST', 'setupPassword'],
+            'setup-scan' => ['POST', 'setupScan'],
+            'setup-probe' => ['POST', 'setupProbe'],
+            'setup-apply' => ['POST', 'setupApply'],
+            'setup-job' => ['GET', 'setupJob'],
+            'setup-forget' => ['POST', 'setupForget'],
         ];
         if (!isset($routes[$action])) {
             return Response::json(404, ['error' => 'unknown action']);
@@ -87,8 +109,24 @@ final class Api
         if ($handler === 'login') {
             return $this->login($body, $secure);
         }
+        if (strpos($action, 'setup') === 0) {
+            return $this->setupAction($action, $handler, $query, $body, $contentType, $secure);
+        }
         if ($handler === 'logout') {
             return Response::json(200, ['ok' => true], ['Set-Cookie' => Session::cookie('', $secure, 0)]);
+        }
+        $wanted = (string) ($query['printer'] ?? '');
+        if ($wanted !== '') {
+            $found = null;
+            foreach ($this->targets as $target) {
+                if ($target->id === $wanted) {
+                    $found = $target;
+                }
+            }
+            if ($found === null) {
+                return Response::json(400, ['error' => "there is no printer \"" . substr($wanted, 0, 40) . "\""]);
+            }
+            $this->select($found);
         }
         $serial = (string) ($query['serial'] ?? '');
         if ($serial !== '' && !preg_match('/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/', $serial)) {
@@ -108,6 +146,159 @@ final class Api
             return $this->font($query['file'] ?? '');
         }
         return $this->$handler();
+    }
+
+    /** Where the simulated ssh is for the tests; empty: OpenSSH from PATH. */
+    public static string $sshBin = '';
+
+    /** @param array<string, string> $query */
+    private function setupAction(string $action, string $handler, array $query, string $body, string $contentType, bool $secure): Response
+    {
+        if (!$this->config->get('setup_assistant')) {
+            return Response::json(403, ['error' => 'the setup assistant is switched off (setup_assistant)']);
+        }
+        $root = dirname(__DIR__);
+        if ($handler === 'setup') {
+            $setup = new Setup($this->config, $root, new Ssh((string) $this->config->get('data_dir'), $root, self::$sshBin));
+            return Response::json(200, [
+                'password' => $this->session->enabled(),
+                'writable' => (new Settings((string) $this->config->get('data_dir')))->enabled(),
+                'version' => Config::VERSION,
+                'hosts' => $this->session->enabled() ? array_values($setup->hosts()) : [],
+            ]);
+        }
+        $request = [];
+        if ($handler !== 'setupJob') {
+            if (stripos($contentType, 'application/json') !== 0) {
+                return Response::json(415, ['error' => 'send application/json']);
+            }
+            $request = json_decode($body, true);
+            if (!is_array($request)) {
+                return Response::json(400, ['error' => 'expected a JSON object']);
+            }
+        }
+        if ($handler === 'setupPassword') {
+            return $this->setupPassword($request, $secure);
+        }
+        if (!$this->session->enabled()) {
+            // it can run commands as root on other computers: never on an interface without a password
+            return Response::json(403, ['error' => 'set a password for Labeler first', 'password_needed' => true]);
+        }
+        $setup = new Setup($this->config, $root, new Ssh((string) $this->config->get('data_dir'), $root, self::$sshBin));
+        try {
+            return $this->$handler($setup, $request, $query);
+        } catch (InvalidArgumentException $e) {
+            return Response::json(422, ['error' => $e->getMessage()]);
+        }
+    }
+
+    /** @param array<string, mixed> $request */
+    private function setupPassword(array $request, bool $secure): Response
+    {
+        if ($this->session->enabled()) {
+            return Response::json(409, ['error' => 'Labeler has a password already']);
+        }
+        $password = is_string($request['password'] ?? null) ? $request['password'] : '';
+        if (strlen($password) < 8) {
+            return Response::json(422, ['error' => 'the password needs at least 8 characters']);
+        }
+        $hash = password_hash($password, PASSWORD_DEFAULT);
+        $settings = new Settings((string) $this->config->get('data_dir'));
+        if (!$settings->update(static function (array $s) use ($hash): array {
+            $s['password'] = $hash;
+            return $s;
+        })) {
+            return Response::json(500, ['error' => 'the data folder is not writable']);
+        }
+        $session = new Session($hash, (string) $this->config->get('data_dir'));
+        return Response::json(200, ['ok' => true], ['Set-Cookie' => Session::cookie($session->issue(time()), $secure, Session::LIFETIME)]);
+    }
+
+    /**
+     * @param array<string, mixed> $r
+     * @return array{0: string, 1: int, 2: string}
+     */
+    private static function target(array $r): array
+    {
+        $host = trim((string) ($r['host'] ?? ''));
+        $port = (int) ($r['port'] ?? 22);
+        $user = trim((string) ($r['user'] ?? ''));
+        Ssh::check($host, $port, $user === '' ? 'x' : $user);
+        return [$host, $port, $user];
+    }
+
+    /** @param array<string, mixed> $r */
+    private function setupScan(Setup $setup, array $r): Response
+    {
+        [$host, $port] = self::target($r);
+        $scan = $setup->ssh()->scan($host, $port);
+        return Response::json(200, ['fingerprint' => $scan['fingerprint'], 'known' => $setup->ssh()->known($host, $port)]);
+    }
+
+    /**
+     * Trusts the host key the user confirmed (scanned again here: the browser's copy is not
+     * trusted), installs this interface's key with the password, looks at the computer.
+     *
+     * @param array<string, mixed> $r
+     */
+    private function setupProbe(Setup $setup, array $r): Response
+    {
+        [$host, $port, $user] = self::target($r);
+        $fingerprint = (string) ($r['fingerprint'] ?? '');
+        if ($fingerprint !== '') {
+            $scan = $setup->ssh()->scan($host, $port);
+            if ($scan['fingerprint'] !== $fingerprint) {
+                return Response::json(409, ['error' => 'the SSH host key changed while you looked at it: start again']);
+            }
+            $setup->ssh()->trust($host, $port, $scan['keys']);
+        } elseif (!$setup->ssh()->known($host, $port)) {
+            return Response::json(409, ['error' => 'confirm the SSH host key first']);
+        }
+        $password = (string) ($r['password'] ?? '');
+        if ($password !== '') {
+            $key = $setup->ssh()->installKey($host, $port, $user, $password);
+            if ($key['code'] !== 0) {
+                return Response::json(422, ['error' => Setup::sshProblem($key['output'])]);
+            }
+        }
+        $probe = $setup->probe($host, $port, $user);
+        $drivers = isset($r['drivers']) && is_array($r['drivers']) ? array_map('strval', $r['drivers']) : null;
+        return Response::json(200, [
+            'host_id' => Setup::hostId($host, $port),
+            'probe' => $probe,
+            'plan' => Setup::plan($probe, Config::VERSION, $drivers),
+            'known' => isset($setup->hosts()[Setup::hostId($host, $port)]),
+        ]);
+    }
+
+    /** @param array<string, mixed> $r */
+    private function setupApply(Setup $setup, array $r): Response
+    {
+        [$host, $port, $user] = self::target($r);
+        $drivers = array_values(array_intersect(['ptouch', 'ql'], array_map('strval', (array) ($r['drivers'] ?? []))));
+        if ($drivers === []) {
+            return Response::json(422, ['error' => 'choose at least one kind of printer']);
+        }
+        $id = $setup->createJob(['host' => $host, 'port' => $port, 'user' => $user, 'drivers' => $drivers]);
+        $setup->start($id, (string) ($r['sudo_password'] ?? ''), self::$sshBin);
+        return Response::json(202, ['job' => $id]);
+    }
+
+    /**
+     * @param array<string, mixed> $r
+     * @param array<string, string> $query
+     */
+    private function setupJob(Setup $setup, array $r, array $query): Response
+    {
+        $job = $setup->job((string) ($query['job'] ?? ''));
+        return $job === null ? Response::json(404, ['error' => 'no such job']) : Response::json(200, $job);
+    }
+
+    /** @param array<string, mixed> $r */
+    private function setupForget(Setup $setup, array $r): Response
+    {
+        $setup->forget((string) ($r['host_id'] ?? ''));
+        return Response::json(200, ['ok' => true]);
     }
 
     private function labels(): Response
@@ -187,16 +378,49 @@ final class Api
 
     private function status(): Response
     {
+        $data = $this->statusData();
+        $data['printer_id'] = $this->target->id;
+        $data['printer_name'] = $this->target->name;
+        $data['printers'] = array_map(static function (Target $t): array {
+            return ['id' => $t->id, 'name' => $t->name, 'kind' => $t->kind()];
+        }, $this->targets);
+        return Response::json(200, $data);
+    }
+
+    /**
+     * The state of every printer at once, for the printer picker. Asks each printer in turn.
+     */
+    private function overview(): Response
+    {
+        $printers = [];
+        foreach ($this->targets as $target) {
+            $this->select($target);
+            $this->serial = '';
+            $data = $this->statusData();
+            $printers[] = [
+                'id' => $target->id,
+                'name' => $target->name,
+                'driver' => $data['driver'],
+                'agent' => $data['agent'] !== null,
+                'printer' => $data['printer'],
+            ];
+        }
+        return Response::json(200, ['printers' => $printers]);
+    }
+
+    /** @return array<string, mixed> */
+    private function statusData(): array
+    {
         if ($this->remote !== null) {
             return $this->remoteStatus($this->remote);
         }
         $version = $this->printer->version();
-        $info = $version === null
-            ? PtouchPrint::parseInfo('', 127)
-            : $this->printer->info();
-        return Response::json(200, [
+        $info = $this->printer->info();
+        return [
             'app_version' => Config::VERSION,
-            'ptouch_version' => $version,
+            'driver' => $this->printer->name(),
+            'ptouch_version' => $this->printer->name() === 'ptouch' ? $version : null,
+            'driver_version' => $version,
             'features' => $this->printer->features(),
             'max_copies' => (int) $this->config->get('max_copies'),
             'icon_api' => (string) $this->config->get('icon_api'),
@@ -204,28 +428,35 @@ final class Api
             'shared_labels' => (new Labels((string) $this->config->get('data_dir')))->enabled(),
             'printer' => $info,
             'agent' => null,
-        ]);
+        ];
     }
 
-    private function remoteStatus(Remote $remote): Response
+    /** @return array<string, mixed> */
+    private function remoteStatus(Remote $remote): array
     {
-        $result = $remote->call('GET', 'status', '', $this->serial);
+        $result = $remote->call('GET', 'status', '', $this->serial, $this->target->remotePrinter);
         $data = $result['data'] ?? [];
         if ($result['status'] === 200 && isset($data['printer']) && is_array($data['printer'])) {
             $printer = $data['printer'];
+            // agents before 1.1 do not name their driver: they only know ptouch-print
+            $driver = is_string($data['driver'] ?? null) ? $data['driver'] : 'ptouch';
             $version = $data['ptouch_version'] ?? null;
+            $driverVersion = $data['driver_version'] ?? $version;
             $features = $data['features'] ?? [];
             $maxCopies = min((int) $this->config->get('max_copies'), (int) ($data['max_copies'] ?? PHP_INT_MAX));
         } else {
-            $printer = PtouchPrint::parseInfo('', 1);
-            $printer['message'] = $this->remoteProblem($remote, $result);
+            $printer = $this->printer->offline($this->remoteProblem($remote, $result));
+            $driver = $this->printer->name();
             $version = null;
-            $features = array_fill_keys(array_keys(PtouchPrint::FEATURES), false);
+            $driverVersion = null;
+            $features = $this->printer->offlineFeatures();
             $maxCopies = (int) $this->config->get('max_copies');
         }
-        return Response::json(200, [
+        return [
             'app_version' => Config::VERSION,
+            'driver' => $driver,
             'ptouch_version' => $version,
+            'driver_version' => $driverVersion,
             'features' => $features,
             'max_copies' => $maxCopies,
             'icon_api' => (string) $this->config->get('icon_api'),
@@ -233,7 +464,7 @@ final class Api
             'shared_labels' => (new Labels((string) $this->config->get('data_dir')))->enabled(),
             'printer' => $printer,
             'agent' => ['url' => $remote->url(), 'version' => $data['app_version'] ?? null, 'reachable' => $result['status'] !== 0],
-        ]);
+        ];
     }
 
     /** @param array{status: int, data: array<string, mixed>|null, error: string} $result */
@@ -253,7 +484,7 @@ final class Api
     {
         $remote = $this->remote;
         assert($remote !== null);
-        $result = $remote->call($method, $action, $body, $this->serial);
+        $result = $remote->call($method, $action, $body, $this->serial, $this->target->remotePrinter);
         if ($result['status'] === 0 || $result['status'] === 401 || $result['data'] === null) {
             return Response::json(502, ['ok' => false, 'error' => $this->remoteProblem($remote, $result), 'output' => '']);
         }

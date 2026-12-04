@@ -7,14 +7,17 @@
 FROM node:26-bookworm
 ARG PTOUCH_REF=v1.9
 ARG PTOUCH_PATCHES=0
-RUN apt-get update \
+RUN echo 'Acquire::Retries "5";' > /etc/apt/apt.conf.d/80-retries \
+ && apt-get update \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
       cmake gcc make pkg-config gettext git libgd-dev libusb-1.0-0-dev php-cli \
  && rm -rf /var/lib/apt/lists/*
 COPY ptouch-patches /patches
-# upstream is a small self-hosted server: try the clone up to three times
-RUN for i in 1 2 3; do git clone https://git.familie-radermacher.ch/linux/ptouch-print.git /src/ptouch-print && break; rm -rf /src/ptouch-print; sleep 10; done \
- && cd /src/ptouch-print && git -c advice.detachedHead=false checkout "$PTOUCH_REF" \
+COPY ptouch-fetch.sh /usr/local/bin/ptouch-fetch
+# ptouch-print's sources: upstream, or a pinned release tag from the GitHub fork when upstream
+# cannot be reached (tools/ptouch-fetch.sh)
+RUN sh /usr/local/bin/ptouch-fetch "$PTOUCH_REF" /src/ptouch-print \
+ && cd /src/ptouch-print \
  && if [ "$PTOUCH_PATCHES" = 1 ]; then git -c user.name=ci -c user.email=ci@localhost am -q /patches/*.patch; fi \
  && cmake -S . -B build && cmake --build build -j"$(nproc)" \
  && install -m 755 build/ptouch-print /usr/local/bin/ptouch-print \

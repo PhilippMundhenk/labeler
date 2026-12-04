@@ -25,6 +25,14 @@ final class Config
     public static function defaults(string $root): array
     {
         return [
+            // Printer driver: "ptouch" (Brother P-Touch printers through ptouch-print) or "ql"
+            // (Brother QL printers on DK media); "ptouch,ql" for one printer of each kind.
+            'printer_driver' => 'ptouch',
+            // Several printers with names and their own settings or printer agents, see
+            // config.example.php; empty: printer_url, else printer_driver.
+            'printers' => [],
+            // ql: the printer's device, e.g. /dev/usb/lp0. Empty: the first Brother QL found.
+            'ql_device' => '',
             // ptouch-print executable: a name on PATH or an absolute path.
             'ptouch_bin' => 'ptouch-print',
             // Seconds a single ptouch-print run may take before it is stopped.
@@ -58,6 +66,9 @@ final class Config
             // local names (one word, .local, .lan, .home.arpa, .internal), against DNS
             // rebinding. Further host names, comma-separated, e.g. "labels.example.org"; "*" allows all.
             'allowed_hosts' => '',
+            // The setup assistant: sets up printer computers over SSH from the interface (needs
+            // a password for the interface). false switches it off.
+            'setup_assistant' => true,
         ];
     }
 
@@ -85,11 +96,29 @@ final class Config
                 $values[$key] = $env[$name];
             }
         }
+        if (is_string($values['printers'])) {
+            // LABELER_PRINTERS: the same list as JSON
+            $decoded = json_decode($values['printers'], true);
+            $values['printers'] = is_array($decoded) ? $decoded : [];
+        }
+        if (!is_array($values['printers'])) {
+            $values['printers'] = [];
+        }
         foreach (['timeout', 'max_upload_bytes', 'max_copies', 'log_entries'] as $key) {
             $values[$key] = max(0, (int) $values[$key]);
         }
-        foreach (['ptouch_bin', 'serial', 'data_dir', 'fonts_dir', 'token', 'printer_url', 'printer_token', 'icon_api', 'allowed_hosts'] as $key) {
+        foreach (['printer_driver', 'ql_device', 'ptouch_bin', 'serial', 'data_dir', 'fonts_dir', 'token', 'printer_url', 'printer_token', 'icon_api', 'allowed_hosts'] as $key) {
             $values[$key] = trim((string) $values[$key]);
+        }
+        $values['printer_driver'] = strtolower($values['printer_driver']) ?: 'ptouch';
+        $values['setup_assistant'] = filter_var($values['setup_assistant'], FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE) ?? true;
+        // what the setup assistant set, where config.php and the environment leave it empty
+        $set = (new Settings((string) $values['data_dir']))->all();
+        if ($values['printers'] === [] && is_array($set['printers'] ?? null)) {
+            $values['printers'] = $set['printers'];
+        }
+        if ($values['password'] === '' && is_string($set['password'] ?? null)) {
+            $values['password'] = $set['password'];
         }
         if (!preg_match('#^https?://[^\s"\'<>?\#]+$#', $values['printer_url'])) {
             $values['printer_url'] = '';
@@ -104,6 +133,16 @@ final class Config
     public function get(string $key)
     {
         return $this->values[$key];
+    }
+
+    /**
+     * The same settings with some values replaced (one printer's own settings).
+     *
+     * @param array<string, mixed> $values
+     */
+    public function with(array $values): self
+    {
+        return new self(array_merge($this->values, $values));
     }
 
     /** @return array<string, mixed> */

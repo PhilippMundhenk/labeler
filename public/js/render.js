@@ -3,7 +3,8 @@ import { Bitmap, luminance, threshold, dither } from './bitmap.js';
 import { qrMatrix } from './qr.js';
 import { buildQrContent } from './qrcontent.js';
 import { encodeBarcode } from './barcodes.js';
-import { layout, ptToPx, mmToPx, cssFont, lineScales, fitScaledFontSize, flagGap } from './label.js';
+import { layout, ptToPx, mmToPx, pxToMm, cssFont, lineScales, fitScaledFontSize, flagGap } from './label.js';
+import { overflowMessage } from './media.js';
 
 const MEASURE = 'ÁHgjy|';
 const images = new Map();
@@ -132,15 +133,26 @@ export function loadImage(src) {
   return images.get(src);
 }
 
-async function renderImage(b, H) {
+/** Cut-outs of PDFs at their size on the page: as many dots as millimetres need. */
+const trueSize = (b) => Boolean(b.pdf && b.pdf.trueSize);
+
+async function renderImage(b, H, dpi) {
   if (!b.src) throw new Error(b.type === 'icon' ? 'search for an icon and choose one' : 'choose an image file');
   const img = await loadImage(b.src);
-  const h = Math.max(1, Math.floor((H * b.scale) / 100));
-  const w = Math.max(1, Math.min(4000, Math.round(((img.naturalWidth || h) * h) / (img.naturalHeight || h))));
+  let h = Math.max(1, Math.floor((H * b.scale) / 100));
+  let w = Math.max(1, Math.min(4000, Math.round(((img.naturalWidth || h) * h) / (img.naturalHeight || h))));
+  if (trueSize(b)) {
+    w = Math.max(1, Math.round(((img.naturalWidth || 1) * dpi) / b.pdf.dpi));
+    h = Math.max(1, Math.round(((img.naturalHeight || 1) * dpi) / b.pdf.dpi));
+    if (h > H && !b.turning) {
+      throw new Error(`At original size the cut-out is ${pxToMm(h, dpi)} mm high, the tape takes ${pxToMm(H, dpi)} mm: turn it, use wider tape or labels, or switch off Original size`);
+    }
+  }
   const ctx = context(w, h);
   ctx.drawImage(img, 0, 0, w, h);
   const part = toBitmap(ctx, w, h, b.mode, b.level);
   if (b.invert) part.invert();
+  if (b.turning) return part; // turned by renderTurned, which checks the size
   const bm = new Bitmap(w, H);
   bm.blit(part, 0, Math.floor((H - h) / 2));
   return bm;
@@ -154,6 +166,17 @@ async function renderTurned(b, H, dpi) {
   const angle = b.rotate || 0;
   if (angle === 0 || b.type === 'spacer') return renderBlock(b, H, dpi);
   if (angle === 180) return (await renderBlock(b, H, dpi)).rotate180();
+  if (trueSize(b)) {
+    // its size is fixed: turned, its width runs across the tape
+    let turned = (await renderImage({ ...b, turning: true }, H, dpi)).rotate90();
+    if (angle === 270) turned = turned.rotate180();
+    if (turned.height > H) {
+      throw new Error(`At original size the cut-out is ${pxToMm(turned.height, dpi)} mm wide, the tape takes ${pxToMm(H, dpi)} mm: use wider tape or labels, or switch off Original size`);
+    }
+    const out = new Bitmap(turned.width, H);
+    out.blit(turned, 0, Math.floor((H - turned.height) / 2));
+    return out;
+  }
   let part = await renderBlock(b, H, dpi);
   if (!part.width) return part;
   part = await renderBlock(b, Math.max(8, Math.floor((H * H) / part.width)), dpi);
@@ -170,8 +193,8 @@ async function renderBlock(b, H, dpi) {
     case 'text': return renderText(b, H, dpi);
     case 'qr': return renderQr(b, H);
     case 'barcode': return renderBarcode(b, H);
-    case 'image': return renderImage(b, H);
-    case 'icon': return renderImage({ ...b, mode: 'threshold', level: 128 }, H);
+    case 'image': return renderImage(b, H, dpi);
+    case 'icon': return renderImage({ ...b, mode: 'threshold', level: 128 }, H, dpi);
     default: return new Bitmap(mmToPx(b.width, dpi), H);
   }
 }
@@ -191,7 +214,9 @@ export async function renderLabel(label, tape) {
       parts.push(new Bitmap(0, H));
     }
   }
-  const { width, xs } = layout(parts.map((p) => p.width), label, tape.dpi);
+  // die-cut labels have a fixed length, continuous DK media a shortest one (media.js)
+  const minPx = tape.kind === 'die-cut' ? tape.lengthPx : (tape.minPx || 0);
+  const { width, xs } = layout(parts.map((p) => p.width), label, tape.dpi, label.flag ? 0 : minPx);
   let bitmap = new Bitmap(width, H);
   parts.forEach((p, i) => bitmap.blit(p, xs[i], 0));
   if (label.frame) bitmap.frame(label.frameWidth);
@@ -204,8 +229,15 @@ export async function renderLabel(label, tape) {
     flag.blit(bitmap.cropColumns(0, width).rotate180(), width + gap, 0);
     bitmap = flag;
   }
+  if (bitmap.width < minPx) {
+    const longer = new Bitmap(minPx, H);
+    longer.blit(bitmap, Math.floor((minPx - bitmap.width) / 2), 0);
+    bitmap = longer;
+  }
   if (label.cutMarks) bitmap.dashedColumn(0).dashedColumn(bitmap.width - 1);
   if (label.mirror) bitmap.mirror();
+  const over = overflowMessage(bitmap.width, tape);
+  if (over) errors.label = over;
   return { bitmap, errors };
 }
 
@@ -251,6 +283,20 @@ export function drawPreview(canvas, bitmap, tape, colors, maxScale = 6) {
   octx.putImageData(img, 0, 0);
   const y = Math.round(((tapeH - bitmap.height) / 2) * scale);
   ctx.drawImage(off, 0, y, canvas.width, Math.round(bitmap.height * scale));
+  if (tape.kind === 'die-cut') {
+    // the label's outline; what does not fit is shaded
+    const w = Math.round(tape.lengthPx * scale);
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.35)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    if (tape.round) ctx.ellipse(w / 2, canvas.height / 2, w / 2 - 0.5, canvas.height / 2 - 0.5, 0, 0, 2 * Math.PI);
+    else ctx.rect(0.5, 0.5, Math.min(w, canvas.width) - 1, canvas.height - 1);
+    ctx.stroke();
+    if (canvas.width > w) {
+      ctx.fillStyle = 'rgba(198, 40, 40, 0.3)';
+      ctx.fillRect(w, 0, canvas.width - w, canvas.height);
+    }
+  }
 }
 
 /** A small PNG data URL of the bitmap, for lists. */

@@ -1,10 +1,13 @@
 // Labeler user interface.
 import {
-  getStatus, getFonts, getLog, getPrinters, setSerial, fontUrl, printLabel, login, logout, getLabels, saveLabel, deleteLabel,
+  getStatus, getFonts, getLog, getPrinters, getOverview, setSerial, setPrinter, currentPrinter, fontUrl, printLabel, login, logout, getLabels, saveLabel, deleteLabel,
 } from './api.js';
 import {
-  BLOCK_NAMES, FONTS, TAPES, defaultLabel, newBlock, newId, normalizeLabel, pxToMm, tapePx,
+  BLOCK_NAMES, FONTS, defaultLabel, newBlock, newId, normalizeLabel, normalizePdf, pxToMm,
 } from './label.js';
+import { findCutouts, toGray, clampCrop, pxToMm as cropPxToMm } from './crop.js';
+import { initSetup, openSetup } from './setup.js';
+import { chosenMedia, mediaChoice, mediaChoices, mediaInfo, mediaName, printerMedia } from './media.js';
 import { renderLabel, renderHires, drawPreview, thumbnail } from './render.js';
 import { encodePng, toBase64 } from './png.js';
 import { COLLECTIONS, searchIcons, fetchIcon, iconPreviews, parseId } from './icons.js';
@@ -23,6 +26,9 @@ const STORE_TAPE = 'labeler.tape';
 const STORE_BATCH = 'labeler.batch';
 const STORE_HISTORY = 'labeler.history';
 const STORE_SERIAL = 'labeler.serial';
+const STORE_PRINTER = 'labeler.printer';
+// the USB serial is chosen per printer of the server (#147)
+const serialKey = () => (currentPrinter() ? `${STORE_SERIAL}.${currentPrinter()}` : STORE_SERIAL);
 const STORE_LANG = 'labeler.lang';
 const STORE_FLOAT = 'labeler.floatPreview';
 const HISTORY_MAX = 20;
@@ -82,7 +88,8 @@ const FIELDS = {
     { k: 'rotate', type: 'choice', label: 'Rotation', options: [[0, '0°'], [90, '90°'], [180, '180°'], [270, '270°']] },
   ],
   image: [
-    { k: 'src', type: 'file', label: 'Image', hint: 'PNG, JPEG, SVG or GIF. Logos work best in high contrast.' },
+    { k: 'src', type: 'file', label: 'Image', hint: 'PNG, JPEG, SVG or GIF, or a PDF (e.g. postage or a parcel label: the code part is found by itself). Logos work best in high contrast.' },
+    { type: 'pdf' },
     { k: 'mode', type: 'choice', label: 'Conversion', options: [['threshold', 'Black and white'], ['dither', 'Dithered']] },
     { k: 'level', type: 'range', label: 'Threshold', min: 1, max: 254, unit: '' },
     { k: 'scale', type: 'range', label: 'Height', min: 10, max: 100, unit: '%' },
@@ -101,13 +108,14 @@ const FIELDS = {
 const state = {
   label: defaultLabel(),
   status: null,
-  tape: { mm: 12, px: 76, dpi: 180, tapeColor: 'White', inkColor: 'Black', live: false },
+  tape: chosenMedia(12),
   fonts: { server: [], local: [] },
   bitmap: null,
   errors: {},
   rendering: null,
   dirty: false,
-  printing: false,
+  // ids of the printers a job is running on: the others can print meanwhile
+  printing: new Set(),
   batch: { text: '', header: false, on: false, index: 0, rows: [], headers: [] },
 };
 
@@ -174,31 +182,34 @@ async function refreshStatus() {
   const chip = $('#status');
   chip.dataset.state = 'busy';
   $('#status-text').textContent = 'Checking printer…';
-  const res = await getStatus();
+  let res = await getStatus();
+  if (res.status === 400 && currentPrinter()) {
+    // the chosen printer is not configured any more: back to the server's first one
+    choosePrinter('');
+    res = await getStatus();
+  }
   const problem = showBlocking(res);
   const blocked = $('#blocked-dialog').open;
   state.status = res.ok ? res.data : null;
   const p = state.status && state.status.printer;
   if (p && p.ready) {
-    state.tape = {
-      mm: p.media_width_mm,
-      px: p.tape_px,
-      dpi: p.dpi,
-      tapeColor: (p.tape_color && p.tape_color.name) || 'White',
-      inkColor: (p.text_color && p.text_color.name) || 'Black',
-      live: true,
-    };
+    state.tape = printerMedia(p);
     chip.dataset.state = 'ok';
     state.wasReady = true;
-    $('#status-text').textContent = `${p.model || 'Printer'} · ${p.media_width_mm} mm`;
+    $('#status-text').textContent = `${p.model || 'Printer'} · ${mediaName(state.tape)}`;
   } else {
-    const manual = load(STORE_TAPE, 12);
-    state.tape = { mm: manual, px: tapePx(manual, 180), dpi: 180, tapeColor: 'White', inkColor: 'Black', live: false };
+    // without a ready printer: what was chosen last; a QL printer suggests a DK roll
+    const ql = Boolean(state.status && state.status.driver === 'ql');
+    state.tape = chosenMedia(load(STORE_TAPE, ql ? 'dk:62' : 12));
     chip.dataset.state = p && p.connected ? 'warn' : 'bad';
     if (problem) $('#status-text').textContent = problem.title;
     else $('#status-text').textContent = p && p.connected ? 'Printer not ready' : 'No printer';
   }
   $('#logout').hidden = !(state.status && state.status.password);
+  // the setup assistant: in the details, and in the notice while no printer is ready
+  $('#setup-open').hidden = !state.status;
+  $('#setup-notice').hidden = !state.status || Boolean(p && p.ready);
+  updatePrinterPick();
   if (Boolean(state.status && state.status.shared_labels) !== sharedLabels()) savedLoading = refreshSaved();
   // when blocked, the overlay shows the error
   let message = res.ok ? (p && !p.ready ? p.message : '') : (blocked ? '' : res.data.error);
@@ -210,7 +221,7 @@ async function refreshStatus() {
   notice.hidden = !message;
   $('#printer-message').textContent = message || '';
   $('#manual-tape').hidden = state.tape.live;
-  $('#tape-select').value = String(state.tape.mm);
+  $('#tape-select').value = mediaChoice(state.tape);
   $('#add-icon').hidden = !iconApi();
   updateFeatures();
   scheduleRender();
@@ -227,10 +238,15 @@ const PRINT_OPTIONS = [
   ['feed', 'feed', 'Blank tape before and after the label; empty: the printer default (2 mm)', PATCHED],
 ];
 
+// options a driver does not have at all are hidden rather than greyed out
+const DRIVER_HIDES = { ql: ['precut', 'halfcut', 'hires', 'feed'] };
+
 function updateFeatures() {
   const f = (state.status && state.status.features) || {};
+  const hides = DRIVER_HIDES[state.status && state.status.driver] || [];
   for (const [id, key, help, missing] of PRINT_OPTIONS) {
     const input = $(`#${id}`);
+    input.closest('label').hidden = hides.includes(id);
     input.disabled = !f[key];
     input.closest('label').title = f[key] ? help : missing;
     if (!f[key]) {
@@ -261,11 +277,62 @@ function updatePrintButton() {
   const btn = $('#print');
   const errors = Object.keys(state.errors).length;
   const empty = !state.bitmap || state.bitmap.countBlack() === 0;
-  btn.disabled = state.printing || !state.tape.live || errors > 0 || empty;
+  const printing = state.printing.has(printerId());
+  btn.disabled = printing || !state.tape.live || errors > 0 || empty;
+  btn.classList.toggle('busy', printing);
   const batch = batchActive() ? `${state.batch.rows.length} labels from the batch` : '';
-  const reason = !state.tape.live ? 'No printer ready' : errors ? 'Fix the marked blocks first' : empty ? 'The label is empty' : '';
+  const reason = !state.tape.live ? 'No printer ready' : state.errors.label ? 'The content does not fit the label'
+    : errors ? 'Fix the marked blocks first' : empty ? 'The label is empty' : '';
   btn.title = reason || 'Print (Ctrl+Enter)';
-  $('#print-hint').textContent = state.printing ? 'Printing…' : reason || batch;
+  $('#print-hint').textContent = printing ? 'Printing…' : reason || batch;
+}
+
+/* ---------- several printers (#147) ---------- */
+
+/** Id of the chosen printer, else the one the status is about (the server's first one). */
+const printerId = () => currentPrinter() || (state.status && state.status.printer_id) || '';
+
+function printerName(id) {
+  const found = ((state.status && state.status.printers) || []).find((p) => p.id === id);
+  return found ? found.name : id;
+}
+
+function choosePrinter(id) {
+  store(STORE_PRINTER, id);
+  setPrinter(id);
+  setSerial(load(serialKey(), ''));
+}
+
+let overviewRun = 0;
+
+/** The printer picker: shown when the server has several printers, with each one's state. */
+async function updatePrinterPick() {
+  const pick = $('#printer-pick');
+  const list = (state.status && state.status.printers) || [];
+  pick.hidden = list.length < 2;
+  if (pick.hidden) return;
+  const fill = (states) => {
+    pick.innerHTML = list.map((p) => {
+      const s = states[p.id];
+      const info = !s ? '' : s.ready ? ` · ${mediaName(printerMedia(s))}` : s.connected ? ' · not ready' : ' · no printer';
+      return `<option value="${esc(p.id)}">${esc(p.name)}${esc(info)}</option>`;
+    }).join('');
+    pick.value = (state.status && state.status.printer_id) || printerId();
+  };
+  fill({});
+  const run = ++overviewRun;
+  const res = await getOverview();
+  if (!res.ok || run !== overviewRun) return;
+  fill(Object.fromEntries(res.data.printers.map((p) => [p.id, p.printer])));
+}
+
+/** Design for a media without a printer (a value of the "Design for" list). */
+function designFor(value) {
+  // tape widths stay numbers, as older versions stored them
+  store(STORE_TAPE, value.startsWith('dk:') ? value : Number(value));
+  state.tape = chosenMedia(value);
+  $('#tape-select').value = mediaChoice(state.tape);
+  scheduleRender();
 }
 
 /* ---------- fonts ---------- */
@@ -350,9 +417,120 @@ function fieldHtml(block, f) {
       return `<div class="field"><label for="${id}">${f.label}</label><select id="${id}" data-k="${f.k}">${fontOptions(v)}</select></div>`;
     case 'icons':
       return pickerHtml(block);
+    case 'pdf':
+      return pdfHtml(block);
     default: // file
-      return `<label class="field wide" for="${id}">${f.label}<input id="${id}" data-k="${f.k}" type="file" accept="image/*">${block.name ? `<small class="hint">${esc(block.name)}</small>` : hint}</label>`;
+      return `<label class="field wide" for="${id}">${f.label}<input id="${id}" data-k="${f.k}" type="file" accept="image/*,application/pdf,.pdf">${block.name ? `<small class="hint">${esc(block.name)}</small>` : hint}</label>`;
   }
+}
+
+/* ---------- PDF cut-outs (#152) ---------- */
+
+// opened PDFs by block id: {doc, page, candidates, match}; only for this visit, the label keeps
+// the cut-out picture and where it came from (block.pdf)
+const pdfs = new Map();
+const isPdf = (file) => file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
+const round1 = (v) => Math.round(v * 10) / 10;
+
+function pdfHtml(b) {
+  if (!b.pdf) return '';
+  const entry = pdfs.get(b.id);
+  const off = entry ? '' : ' disabled';
+  const id = `${b.id}-pdf`;
+  const pages = b.pdf.pages > 1
+    ? `<label class="field" for="${id}-page">Page<select id="${id}-page" data-pdf="page"${off}>${
+      Array.from({ length: b.pdf.pages }, (_, i) => `<option value="${i + 1}"${i + 1 === b.pdf.page ? ' selected' : ''}>${i + 1}</option>`).join('')}</select></label>`
+    : '';
+  const names = ['Left', 'Top', 'Width', 'Height'];
+  const crop = b.pdf.crop.map((v, i) => `<label class="field" for="${id}-c${i}">${names[i]} (mm)<input id="${id}-c${i}" data-pdf-crop="${i}" type="number" inputmode="decimal" min="0" max="2000" step="0.5" value="${v}"${off}></label>`).join('');
+  const many = entry && entry.candidates.length > 1;
+  return `<div class="field wide pdf-cut">
+    <div class="row wrap">${pages}<button type="button" class="secondary" data-pdf-act="find"${off}>Find the code part</button>
+      <button type="button" class="secondary" data-pdf-act="next"${many ? '' : ' disabled'}>Next match</button></div>
+    <div class="row wrap">${crop}</div>
+    <label class="check"><input type="checkbox" data-pdf="trueSize"${b.pdf.trueSize ? ' checked' : ''}> Original size (as on the page)</label>
+    <small class="hint">${entry ? `Page ${b.pdf.page} of ${b.pdf.pages}, ${b.pdf.pageMm[0]} × ${b.pdf.pageMm[1]} mm` : 'Open the PDF again to change the cut-out.'}</small>
+  </div>`;
+}
+
+/** Opens a PDF into an image block and finds the code part on its first page. */
+async function loadPdf(block, file) {
+  const { openPdf, PDF_DPI } = await import('./pdf.js');
+  const doc = await openPdf(await file.arrayBuffer());
+  pdfs.set(block.id, { doc, page: 0, candidates: [], match: 0 });
+  block.name = file.name;
+  block.mode = 'threshold';
+  block.pdf = normalizePdf({ page: 1, pages: doc.pages, dpi: PDF_DPI, trueSize: true });
+  await findPdfCutout(block, false);
+}
+
+/** Cuts out the best match on the page, or with `next` the next one. */
+async function findPdfCutout(block, next) {
+  const entry = pdfs.get(block.id);
+  const { PDF_DPI, cutOut } = await import('./pdf.js');
+  const page = await entry.doc.render(block.pdf.page);
+  block.pdf.pageMm = [round1(page.widthMm), round1(page.heightMm)];
+  if (entry.page !== block.pdf.page) {
+    const { width, height } = page.canvas;
+    const pixels = page.canvas.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, width, height).data;
+    entry.candidates = findCutouts(toGray(pixels), width, height, PDF_DPI);
+    entry.page = block.pdf.page;
+    entry.match = 0;
+  } else if (next) {
+    entry.match = (entry.match + 1) % Math.max(1, entry.candidates.length);
+  } else {
+    entry.match = 0;
+  }
+  const found = entry.candidates[entry.match];
+  block.pdf.crop = found
+    ? clampCrop([found.x, found.y, found.w, found.h].map((v) => cropPxToMm(v, PDF_DPI)), block.pdf.pageMm)
+    : [0, 0, ...block.pdf.pageMm];
+  block.src = cutOut(page, block.pdf.crop);
+  if (!found) toast('No code found on this page: set the cut-out by hand', 'warn');
+  else if (entry.candidates.length > 1) toast(`Match ${entry.match + 1} of ${entry.candidates.length}`, 'ok');
+}
+
+/** The picture again after the cut-out or the page changed. */
+async function recutPdf(block) {
+  const entry = pdfs.get(block.id);
+  if (!entry) return;
+  const { cutOut } = await import('./pdf.js');
+  const page = await entry.doc.render(block.pdf.page);
+  block.pdf.pageMm = [round1(page.widthMm), round1(page.heightMm)];
+  block.pdf.crop = clampCrop(block.pdf.crop, block.pdf.pageMm);
+  block.src = cutOut(page, block.pdf.crop);
+}
+
+let recutTimer = null;
+
+/** Inputs of the PDF controls; true when the event was one of them. */
+function onPdfInput(el, block, final) {
+  if ('pdfCrop' in el.dataset) {
+    const v = Number(el.value);
+    if (el.value === '' || !Number.isFinite(v)) return true;
+    block.pdf.crop[Number(el.dataset.pdfCrop)] = v;
+    clearTimeout(recutTimer);
+    recutTimer = setTimeout(async () => {
+      await recutPdf(block);
+      if (final) renderBlocks();
+      changed();
+    }, final ? 0 : 250);
+    return true;
+  }
+  if (el.dataset.pdf === 'trueSize') {
+    block.pdf.trueSize = el.checked;
+    commit();
+    return true;
+  }
+  if (el.dataset.pdf === 'page') {
+    block.pdf.page = Number(el.value);
+    findPdfCutout(block, false).then(() => {
+      renderBlocks();
+      commit();
+    }, (err) => toast(err.message, 'bad'));
+    return true;
+  }
+  return false;
 }
 
 /* ---------- icon picker ---------- */
@@ -472,6 +650,10 @@ function onBlockInput(e) {
     scheduleSearch(block);
     return;
   }
+  if (block && 'pdfCrop' in el.dataset) {
+    onPdfInput(el, block, false);
+    return;
+  }
   if (!block || !el.dataset.k) return;
   const k = el.dataset.k;
   if (el.type === 'file') return;
@@ -515,14 +697,25 @@ async function onBlockChange(e) {
   const el = e.target;
   const block = blockOf(el);
   if (!block) return;
+  if (block.pdf && (el.dataset.pdf || 'pdfCrop' in el.dataset)) {
+    onPdfInput(el, block, true);
+    return;
+  }
   if (el.type === 'file' && el.files[0]) {
     const file = el.files[0];
     try {
-      block.src = await readImage(file, 908);
+      if (isPdf(file)) {
+        persist();
+        await loadPdf(block, file);
+      } else {
+        block.src = await readImage(file, 908);
+        block.pdf = null;
+      }
       block.name = file.name;
       delete state.errors[block.id];
     } catch (err) {
       state.errors[block.id] = err.message;
+      toast(`${file.name}: ${err.message}`, 'bad');
     }
     renderBlocks();
     commit();
@@ -546,6 +739,16 @@ function onBlockClick(e) {
     pickIcon(blockOf(pick), pick.dataset.iconPick);
     return;
   }
+  const pdfBtn = e.target.closest('button[data-pdf-act]');
+  if (pdfBtn) {
+    const block = blockOf(pdfBtn);
+    persist();
+    findPdfCutout(block, pdfBtn.dataset.pdfAct === 'next').then(() => {
+      renderBlocks();
+      commit();
+    }, (err) => toast(err.message, 'bad'));
+    return;
+  }
   const btn = e.target.closest('button[data-act]');
   if (!btn) return;
   persist();
@@ -556,7 +759,8 @@ function onBlockClick(e) {
   if (act === 'delete') blocks.splice(i, 1);
   if (act === 'copy') {
     focusId = newId();
-    blocks.splice(i + 1, 0, { ...blocks[i], id: focusId });
+    blocks.splice(i + 1, 0, { ...JSON.parse(JSON.stringify(blocks[i])), id: focusId });
+    if (pdfs.has(blocks[i].id)) pdfs.set(focusId, { ...pdfs.get(blocks[i].id) });
   }
   if (act === 'up' && i > 0) [blocks[i - 1], blocks[i]] = [blocks[i], blocks[i - 1]];
   if (act === 'down' && i < blocks.length - 1) [blocks[i + 1], blocks[i]] = [blocks[i], blocks[i + 1]];
@@ -631,16 +835,17 @@ async function onFileDrop(e) {
   if (!hasFiles(e)) return;
   e.preventDefault();
   $('#drop-overlay').hidden = true;
-  const files = [...e.dataTransfer.files].filter((f) => f.type.startsWith('image/'));
+  const files = [...e.dataTransfer.files].filter((f) => f.type.startsWith('image/') || isPdf(f));
   if (!files.length) {
-    toast('Only image files can be dropped here', 'warn');
+    toast('Only images and PDFs can be dropped here', 'warn');
     return;
   }
   persist();
   for (const file of files) {
     const block = newBlock('image');
     try {
-      block.src = await readImage(file, 908);
+      if (isPdf(file)) await loadPdf(block, file);
+      else block.src = await readImage(file, 908);
       block.name = file.name;
       state.label.blocks.push(block);
     } catch (err) {
@@ -945,8 +1150,9 @@ async function render() {
     drawMini();
     $('#preview').dataset.width = bitmap.width;
     $('#preview').dataset.height = bitmap.height;
-    $('#tape-info').textContent = `${state.tape.mm} mm tape · ${state.tape.px} px at ${state.tape.dpi} dpi`;
-    $('#length-info').textContent = `${pxToMm(bitmap.width, state.tape.dpi)} mm long`;
+    $('#tape-info').textContent = mediaInfo(state.tape);
+    $('#length-info').textContent = errors.label || `${pxToMm(bitmap.width, state.tape.dpi)} mm long`;
+    $('#length-info').classList.toggle('over', Boolean(errors.label));
     showErrors();
     updatePrintButton();
   })();
@@ -1064,9 +1270,17 @@ function printJobs(copies) {
 
 async function onPrint() {
   if ($('#print').disabled) return;
-  state.printing = true;
+  // the job stays on the printer it was started on, with its media and options, also when
+  // another printer is chosen while it runs
+  // '' (no choice made) means the server's first printer, without naming it in the request
+  const target = currentPrinter();
+  const busy = printerId();
+  const tape = state.tape;
+  const extra = extraOptions();
+  const chain = $('#chain').checked;
+  const precut = $('#precut').checked;
+  state.printing.add(busy);
   updatePrintButton();
-  $('#print').classList.add('busy');
   try {
     await (state.rendering || Promise.resolve());
     const jobs = printJobs(Number($('#copies').value) || 1);
@@ -1075,20 +1289,19 @@ async function onPrint() {
     for (let i = 0; i < jobs.length; i++) {
       const job = jobs[i];
       if (jobs.length > 1) $('#print-hint').textContent = `Printing ${i + 1} of ${jobs.length}…`;
-      const extra = extraOptions();
       const draw = extra.hires ? renderHires : renderLabel;
-      const { bitmap, errors } = await draw(resolveLabel(state.label, job.ctx), state.tape);
+      const { bitmap, errors } = await draw(resolveLabel(state.label, job.ctx), tape);
       const problem = Object.values(errors)[0];
       if (problem || !bitmap.countBlack()) {
         toast(`Label ${i + 1} cannot be printed: ${problem || 'it is empty'}`, 'bad');
         break;
       }
-      const res = await printLabel(toBase64(await encodePng(bitmap, undefined, state.tape.dpi)), {
+      const res = await printLabel(toBase64(await encodePng(bitmap, undefined, tape.dpi)), {
         copies: job.copies,
-        chain: $('#chain').checked || i < jobs.length - 1,
-        precut: $('#precut').checked,
+        chain: chain || i < jobs.length - 1,
+        precut,
         ...extra,
-      });
+      }, target);
       if (!res.ok) {
         toast(res.data.error || 'Printing failed', 'bad', res.data.output);
         if (res.status === 503) refreshStatus();
@@ -1106,8 +1319,7 @@ async function onPrint() {
       changed();
     }
   } finally {
-    state.printing = false;
-    $('#print').classList.remove('busy');
+    state.printing.delete(busy);
     updatePrintButton();
   }
 }
@@ -1147,7 +1359,7 @@ async function renderPrinterChoice() {
   const printers = res.ok ? res.data.printers || [] : [];
   choice.hidden = printers.length < 2;
   if (choice.hidden) return;
-  const current = load(STORE_SERIAL, '');
+  const current = load(serialKey(), '');
   $('#printer-select').innerHTML = printers.map((p) =>
     `<option value="${esc(p.serial)}"${p.serial === current ? ' selected' : ''}${p.usable ? '' : ' disabled'}>${esc(p.model)} · ${esc(p.serial)}${p.usable ? '' : ' (not usable)'}</option>`).join('');
   if (!printers.some((p) => p.serial === current)) $('#printer-select').selectedIndex = -1;
@@ -1160,11 +1372,11 @@ async function openDetails() {
   const p = s && s.printer;
   const rows = [
     ['Labeler', s ? s.app_version : '?'],
-    ['ptouch-print', s && s.ptouch_version ? s.ptouch_version : 'not found'],
+    s && s.driver === 'ql' ? ['Driver', 'Brother QL, built in'] : ['ptouch-print', s && s.ptouch_version ? s.ptouch_version : 'not found'],
     ['Printer agent', s && s.agent ? `${s.agent.url}${s.agent.reachable ? '' : ' (not reachable)'}` : 'none, this computer prints'],
     ['Printer', p && p.model ? p.model : 'none'],
     ['Serial', p && p.serial ? p.serial : '–'],
-    ['Tape', p && p.media_width_mm ? `${p.media_width_mm} mm, ${p.tape_px} px, ${p.dpi} dpi` : '–'],
+    [p && p.media ? 'Media' : 'Tape', p && p.media_width_mm ? `${p.media ? mediaName(printerMedia(p)) : `${p.media_width_mm} mm`}, ${p.tape_px} px, ${p.dpi} dpi` : '–'],
     ['Colours', p && p.tape_color ? `${p.text_color ? p.text_color.name : '?'} on ${p.tape_color.name}` : '–'],
     ['Status', p ? (p.ready ? 'ready' : p.message) : 'server not reachable'],
   ];
@@ -1172,7 +1384,7 @@ async function openDetails() {
   const res = await getLog();
   const entries = res.ok ? res.data.entries : [];
   $('#details-log').innerHTML = entries.length
-    ? entries.map((e) => `<li class="${Number(e.code) === 0 ? '' : 'failed'}"><div><time>${esc(new Date(e.time).toLocaleString())}</time> · exit ${Number(e.code)} · ${Number(e.ms)} ms</div><code>ptouch-print ${esc(e.args.join(' '))}</code><pre>${esc(e.output)}</pre></li>`).join('')
+    ? entries.map((e) => `<li class="${Number(e.code) === 0 ? '' : 'failed'}"><div>${e.printer ? `<strong>${esc(printerName(e.printer))}</strong> · ` : ''}<time>${esc(new Date(e.time).toLocaleString())}</time> · exit ${Number(e.code)} · ${Number(e.ms)} ms</div><code>${e.args[0] === 'ql' ? '' : 'ptouch-print '}${esc(e.args.join(' '))}</code><pre>${esc(e.output)}</pre></li>`).join('')
     : `<li class="muted">${res.ok && !res.data.enabled ? 'The print log is off: the data folder is not writable.' : 'Nothing printed yet.'}</li>`;
   dialog.showModal();
 }
@@ -1194,12 +1406,9 @@ async function init() {
   state.label = normalizeLabel(load(STORE_LABEL, null) || defaultLabel());
 
   const select = $('#tape-select');
-  select.innerHTML = Object.keys(TAPES).map((mm) => `<option value="${mm}">${mm} mm</option>`).join('');
-  select.addEventListener('change', () => {
-    store(STORE_TAPE, Number(select.value));
-    state.tape = { ...state.tape, mm: Number(select.value), px: tapePx(Number(select.value), 180) };
-    scheduleRender();
-  });
+  select.innerHTML = mediaChoices().map(([group, options]) => `<optgroup label="${group}">${
+    options.map(([value, text]) => `<option value="${value}">${text}</option>`).join('')}</optgroup>`).join('');
+  select.addEventListener('change', () => designFor(select.value));
 
   const blocks = $('#blocks');
   blocks.addEventListener('input', onBlockInput);
@@ -1272,9 +1481,19 @@ async function init() {
     await logout();
     location.reload();
   });
-  setSerial(load(STORE_SERIAL, ''));
+  choosePrinter(load(STORE_PRINTER, ''));
+  initSetup({ refresh: () => refreshStatus() });
+  $('#setup-open').addEventListener('click', () => {
+    $('#details').close();
+    openSetup();
+  });
+  $('#setup-notice').addEventListener('click', () => openSetup());
+  $('#printer-pick').addEventListener('change', (e) => {
+    choosePrinter(e.target.value);
+    refreshStatus();
+  });
   $('#printer-select').addEventListener('change', async (e) => {
-    store(STORE_SERIAL, e.target.value);
+    store(serialKey(), e.target.value);
     setSerial(e.target.value);
     await refreshStatus();
     $('#details').close();
@@ -1304,7 +1523,12 @@ async function init() {
     renderSettings();
     renderBlocks();
     commit();
-    toast(`Template "${t.name}"`, 'ok');
+    if (t.media && !state.tape.live) designFor(`dk:${t.media}`);
+    if (t.media && state.tape.live && state.tape.media !== t.media) {
+      toast(`Template "${t.name}" is made for ${mediaName(chosenMedia(`dk:${t.media}`))} DK labels`, 'warn');
+    } else {
+      toast(`Template "${t.name}"`, 'ok');
+    }
   });
   $('#undo').addEventListener('click', undo);
   $('#redo').addEventListener('click', redo);

@@ -28,7 +28,8 @@ export const BLOCK_DEFAULTS = {
     contactName: '', org: '', phone: '', email: '', url: '', subject: '',
   },
   barcode: { type: 'barcode', format: 'code128', content: '1234567890', text: true, bar: 2, scale: 100, rotate: 0 },
-  image: { type: 'image', src: '', name: '', mode: 'threshold', level: 128, invert: false, scale: 100, rotate: 0 },
+  // pdf: where the picture comes from when it is a cut-out of a PDF page (normalizePdf)
+  image: { type: 'image', src: '', name: '', mode: 'threshold', level: 128, invert: false, scale: 100, rotate: 0, pdf: null },
   icon: { type: 'icon', icon: '', src: '', invert: false, scale: 100, rotate: 0 },
   spacer: { type: 'spacer', width: 5 },
 };
@@ -58,6 +59,26 @@ const num = (v, min, max, fallback) => {
 };
 const oneOf = (v, options, fallback) => (options.includes(v) ? v : fallback);
 const str = (v, max, fallback = '') => (typeof v === 'string' ? v.slice(0, max) : fallback);
+
+/**
+ * The PDF an image block was cut out of: page (of pages), the cut-out [left, top, width, height]
+ * in mm on a page of pageMm [width, height], the resolution of the picture (dpi) and whether it
+ * prints at its size on the page (trueSize). Null for other pictures.
+ */
+export function normalizePdf(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const pageMm = Array.isArray(raw.pageMm) && raw.pageMm.length === 2 ? raw.pageMm.map((v) => num(v, 1, 2000, 210)) : [210, 297];
+  const crop = Array.isArray(raw.crop) && raw.crop.length === 4 ? raw.crop.map((v) => num(v, 0, 2000, 0)) : [0, 0, ...pageMm];
+  const pages = Math.round(num(raw.pages, 1, 999, 1));
+  return {
+    page: Math.min(pages, Math.round(num(raw.page, 1, 999, 1))),
+    pages,
+    pageMm,
+    crop,
+    dpi: num(raw.dpi, 72, 1200, 300),
+    trueSize: raw.trueSize === undefined ? true : Boolean(raw.trueSize),
+  };
+}
 
 export function normalizeBlock(raw) {
   if (!raw || typeof raw !== 'object' || typeof raw.type !== 'string' || !Object.prototype.hasOwnProperty.call(BLOCK_DEFAULTS, raw.type)) return null;
@@ -115,6 +136,7 @@ export function normalizeBlock(raw) {
         level: num(raw.level, 1, 254, d.level),
         invert: Boolean(raw.invert),
         scale: num(raw.scale, 10, 100, d.scale),
+        pdf: normalizePdf(raw.pdf),
       });
       break;
     case 'icon':
@@ -154,15 +176,16 @@ export function normalizeLabel(raw) {
 /**
  * Horizontal positions of the blocks.
  * @param {number[]} widths block widths in px
+ * @param {number} minPx shortest label in px (die-cut labels: their length)
  * @returns {{width: number, xs: number[]}}
  */
-export function layout(widths, label, dpi) {
+export function layout(widths, label, dpi, minPx = 0) {
   const margin = mmToPx(label.margin, dpi);
   const gap = mmToPx(label.gap, dpi);
   const frame = label.frame ? label.frameWidth : 0;
   const content = widths.reduce((s, w) => s + w, 0) + gap * Math.max(0, widths.length - 1);
   const natural = content + 2 * (margin + frame);
-  const width = Math.max(natural, mmToPx(label.length, dpi), 1);
+  const width = Math.max(natural, mmToPx(label.length, dpi), minPx, 1);
   const free = width - natural;
   let x = margin + frame + (label.align === 'center' ? Math.floor(free / 2) : label.align === 'right' ? free : 0);
   const xs = widths.map((w) => {

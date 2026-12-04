@@ -16,6 +16,10 @@ printer agent (the API, protected by a generated access token) for an interface 
 elsewhere, for example in Docker.
 
   --agent             printer agent only: /opt/labeler-agent, port 8631, token
+  --driver NAME       ptouch (P-Touch printers, through ptouch-print), ql (Brother QL
+                      printers on DK labels, built in: nothing else is installed) or ptouch,ql
+                      (one of each in the same interface); default: the one set in config.php,
+                      else what is plugged in
   --version X.Y.Z     install this release instead of the newest
   --branch NAME       install the current state of a branch (for testing; default: the newest
                       release, or main while there is no release yet)
@@ -47,8 +51,11 @@ BRANCH=
 ZIP=
 PTOUCH_REF=v1.9
 PTOUCH_PATCHES=0
-PTOUCH_REPO=https://git.familie-radermacher.ch/linux/ptouch-print.git
+PTOUCH_UPSTREAM=https://git.familie-radermacher.ch/linux/ptouch-print.git
+PTOUCH_MIRROR=https://github.com/PhilippMundhenk/ptouch-print.git
+PTOUCH_REPO=$PTOUCH_UPSTREAM
 PTOUCH=auto          # auto: keep a matching one, else download, else build | build | skip
+DRIVER=              # ptouch | ql | ptouch,ql; empty: from config.php or the attached printers
 PORT=
 DIR=
 SERVICE=1
@@ -82,6 +89,7 @@ while [ $# -gt 0 ]; do
     --dir) DIR=${2:?}; shift ;;
     --no-service) SERVICE=0 ;;
     --agent) AGENT=1 ;;
+    --driver) DRIVER=${2:?}; shift ;;
     --uninstall) UNINSTALL=1 ;;
     --purge) PURGE=1 ;;
     -h|--help) usage; exit 0 ;;
@@ -99,6 +107,8 @@ fi
 case "$PORT" in *[!0-9]*|'') die "--port needs a number" ;; esac
 [ -z "$ZIP" ] || [ -f "$ZIP" ] || die "$ZIP not found"
 [ "$PURGE" = 0 ] || [ "$UNINSTALL" = 1 ] || die "--purge only goes with --uninstall"
+case "$DRIVER" in ql,ptouch) DRIVER=ptouch,ql ;; esac
+case "$DRIVER" in ''|ptouch|ql|ptouch,ql) ;; *) die "--driver is ptouch, ql or ptouch,ql" ;; esac
 
 if [ "$UNINSTALL" = 1 ]; then
   say "Removing $NAME from $DIR"
@@ -149,17 +159,54 @@ need() {
   [ -n "$missing" ] || return 0
   say "Installing packages:$missing"
   echo "(this can take a few minutes on a Raspberry Pi Zero)"
-  if [ "$updated" = 0 ]; then apt-get update -q; updated=1; fi
+  if [ "$updated" = 0 ]; then apt-get update -q -o Acquire::Retries=3; updated=1; fi
   # shellcheck disable=SC2086
-  DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends $missing
+  DEBIAN_FRONTEND=noninteractive apt-get install -y -q -o Acquire::Retries=3 --no-install-recommends $missing
 }
 
 base="php-cli curl ca-certificates"
+# the interface's setup assistant sets up printer computers over SSH
+[ "$AGENT" = 1 ] || base="$base openssh-client"
 [ -z "$ZIP" ] || base="$base unzip"
 # shellcheck disable=SC2086
 need $base
 
+# --- printer driver ------------------------------------------------------------------------
+# printer_driver in the config.php of an existing installation
+configured_driver() {
+  [ -f "$DIR/config.php" ] || return 0
+  sed -n "s/.*'printer_driver' *=> *'\([a-z,]*\)'.*/\1/p" "$DIR/config.php" | head -n 1
+}
+# the kinds of Brother (USB vendor 04f9) printers plugged in: "ql", "ptouch" or "ptouch,ql"
+attached_drivers() {
+  ql=; pt=
+  for dev in /sys/bus/usb/devices/*; do
+    [ "$(cat "$dev/idVendor" 2>/dev/null)" = 04f9 ] || continue
+    case "$(cat "$dev/product" 2>/dev/null)" in QL-*) ql=ql ;; PT-*|P-touch*|*P-Touch*) pt=ptouch ;; esac
+  done
+  echo "$pt${pt:+${ql:+,}}$ql"
+}
+WRITE_DRIVER=0
+if [ -n "$DRIVER" ]; then
+  WRITE_DRIVER=1
+else
+  DRIVER=$(configured_driver)
+  if [ -z "$DRIVER" ]; then
+    case "$(attached_drivers)" in
+      ql) DRIVER=ql; WRITE_DRIVER=1
+        say "A Brother QL printer is plugged in: using the ql driver (--driver ptouch for a P-Touch)" ;;
+      ptouch,ql) DRIVER=ptouch,ql; WRITE_DRIVER=1
+        say "A P-touch and a Brother QL printer are plugged in: both go into the interface" ;;
+      *) DRIVER=ptouch ;;
+    esac
+  fi
+fi
+
 # --- ptouch-print -------------------------------------------------------------------------
+if [ "$DRIVER" = ql ]; then
+  echo "Brother QL printer: Labeler prints on it itself, ptouch-print is not needed"
+  PTOUCH=skip
+fi
 suffix=; [ "$PTOUCH_PATCHES" = 0 ] || suffix=-labeler
 ptouch_ok() {
   command -v ptouch-print >/dev/null || return 1
@@ -177,26 +224,49 @@ ptouch_download() {
   file=ptouch-print-$PTOUCH_REF$suffix-$arch
   base_url=https://github.com/$REPO/releases/download/ptouch-print-$PTOUCH_REF
   say "Downloading ptouch-print $PTOUCH_REF$suffix ($arch)"
-  curl -fsSL "$base_url/$file" -o "$work/$file" 2>/dev/null || { echo "no ready-made ptouch-print for $arch"; return 1; }
-  curl -fsSL "$base_url/SHA256SUMS" -o "$work/SHA256SUMS" || return 1
+  curl -fsSL --retry 3 --retry-delay 5 --retry-connrefused "$base_url/$file" -o "$work/$file" 2>/dev/null || { echo "no ready-made ptouch-print for $arch"; return 1; }
+  curl -fsSL --retry 3 --retry-delay 5 --retry-connrefused "$base_url/SHA256SUMS" -o "$work/SHA256SUMS" || return 1
   (cd "$work" && grep " $file\$" SHA256SUMS | sha256sum -c - >/dev/null) || die "checksum of $file does not match"
   install -m 755 "$work/$file" /usr/local/bin/ptouch-print
+}
+# release tag => upstream commit (keep equal to tools/ptouch-fetch.sh)
+ptouch_pinned() {
+  case "$PTOUCH_REF" in
+    v1.5) echo e3c0073466ed99dbde9bbbcceea1c54f64967fc8 ;;
+    v1.6) echo aa5392bc135161252d06c48745c0d53c281d69f3 ;;
+    v1.7) echo e730c3b480e5959e655f7622462f77ff39e5b6fc ;;
+    v1.8) echo 76c419f952a65384e759646d313c52a7b398e697 ;;
+    v1.9) echo 02be73c75be483bd2bf947a048d447200e3229af ;;
+    *) echo ;;
+  esac
 }
 ptouch_build() {
   need git cmake gcc make pkg-config gettext libgd-dev libusb-1.0-0-dev
   say "Building ptouch-print $PTOUCH_REF$suffix from the sources"
-  for i in 1 2 3; do
-    git clone -q "$PTOUCH_REPO" "$work/ptouch-print" && break
+  # upstream is a small self-hosted server: three tries with growing pauses, stalled transfers
+  # are retried; then a release tag comes from the GitHub fork, checked against its pinned commit
+  # (the same list as tools/ptouch-fetch.sh)
+  repo=$PTOUCH_REPO
+  for i in 1 2 3 4 5 6; do
+    git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 clone -q "$repo" "$work/ptouch-print" && break
     rm -rf "$work/ptouch-print"
-    [ "$i" = 3 ] && die "cannot download ptouch-print; try again later"
-    sleep 10
+    if [ "$i" = 3 ]; then
+      [ "$PTOUCH_REPO" = "$PTOUCH_UPSTREAM" ] && [ -n "$(ptouch_pinned)" ] || die "cannot download ptouch-print; try again later"
+      echo "$PTOUCH_REPO cannot be reached; taking $PTOUCH_REF from $PTOUCH_MIRROR"
+      repo=$PTOUCH_MIRROR
+    fi
+    [ "$i" = 6 ] && die "cannot download ptouch-print; try again later"
+    sleep $((i % 3 * 15))
   done
   git -C "$work/ptouch-print" -c advice.detachedHead=false checkout -q "$PTOUCH_REF"
+  if [ -n "$(ptouch_pinned)" ] && [ "$PTOUCH_REPO" = "$PTOUCH_UPSTREAM" ]; then
+    [ "$(git -C "$work/ptouch-print" rev-parse HEAD)" = "$(ptouch_pinned)" ] || die "ptouch-print $PTOUCH_REF is not the expected commit"
+  fi
   if [ "$PTOUCH_PATCHES" = 1 ]; then
     patches=${TREE:+$TREE/tools/ptouch-patches}
     if [ -z "$patches" ]; then
       patches=$work/patches; mkdir -p "$patches"
-      curl -fsSL "https://codeload.github.com/$REPO/tar.gz/refs/heads/${BRANCH:-main}" \
+      curl -fsSL --retry 3 --retry-delay 5 --retry-connrefused "https://codeload.github.com/$REPO/tar.gz/refs/heads/${BRANCH:-main}" \
         | tar -xz -C "$patches" --strip-components=3 --wildcards '*/tools/ptouch-patches/*.patch'
     fi
     git -C "$work/ptouch-print" -c user.name=install -c user.email=install@localhost am -q "$patches"/*.patch
@@ -213,8 +283,10 @@ case "$PTOUCH" in
     else ptouch_download || ptouch_build
     fi ;;
 esac
-command -v ptouch-print >/dev/null || die "ptouch-print is not installed; run without --skip-ptouch"
-ptouch-print --version 2>&1 | head -n 1
+if [ "$DRIVER" != ql ]; then
+  command -v ptouch-print >/dev/null || die "ptouch-print is not installed; run without --skip-ptouch"
+  ptouch-print --version 2>&1 | head -n 1
+fi
 
 # --- Labeler --------------------------------------------------------------------------------
 # Copies what the device needs from a source tree ($1) into $work/unpacked/$NAME: the same
@@ -250,7 +322,7 @@ else
       api=https://api.github.com/repos/$REPO/releases/tags/v${VERSION#v}
     fi
     if [ "$AGENT" = 1 ]; then pattern='labeler-agent-[0-9][^"]*[.]zip'; else pattern='labeler-[0-9][^"]*[.]zip'; fi
-    release=$(curl -fsSL "$api" 2>/dev/null || true)
+    release=$(curl -fsSL --retry 3 --retry-delay 5 --retry-connrefused "$api" 2>/dev/null || true)
     sums=$(printf '%s' "$release" | grep -o '"browser_download_url": *"[^"]*/SHA256SUMS"' | head -n 1 | sed 's/.*"\(https[^"]*\)"/\1/' || true)
     url=$(printf '%s' "$release" | grep -o "\"browser_download_url\": *\"[^\"]*$pattern\"" | head -n 1 | sed 's/.*"\(https[^"]*\)"/\1/' || true)
     if [ -z "$url" ]; then
@@ -263,16 +335,16 @@ else
     say "Downloading $NAME ($VERSION)"
     need unzip
     ZIP=$work/${url##*/}
-    curl -fsSL "$url" -o "$ZIP"
+    curl -fsSL --retry 3 --retry-delay 5 --retry-connrefused "$url" -o "$ZIP"
     if [ -n "$sums" ]; then
-      curl -fsSL "$sums" -o "$work/SHA256SUMS"
+      curl -fsSL --retry 3 --retry-delay 5 --retry-connrefused "$sums" -o "$work/SHA256SUMS"
       (cd "$work" && grep " ${url##*/}$" SHA256SUMS | sha256sum -c - >/dev/null) || die "checksum of ${url##*/} does not match"
     fi
     unzip -q "$ZIP" -d "$work/unpacked"
   else
     say "Downloading $NAME from the branch $BRANCH"
     mkdir -p "$work/tree"
-    curl -fsSL "https://codeload.github.com/$REPO/tar.gz/refs/heads/$BRANCH" | tar -xz -C "$work/tree" --strip-components=1 \
+    curl -fsSL --retry 3 --retry-delay 5 --retry-connrefused "https://codeload.github.com/$REPO/tar.gz/refs/heads/$BRANCH" | tar -xz -C "$work/tree" --strip-components=1 \
       || die "cannot download the branch $BRANCH"
     stage "$work/tree"
   fi
@@ -310,6 +382,21 @@ if [ "$AGENT" = 1 ]; then
   token=$(sed -n "s/.*'token' => '\([0-9a-f]*\)'.*/\1/p" "$DIR/config.php")
 fi
 
+if [ "$WRITE_DRIVER" = 1 ]; then
+  if [ ! -f "$DIR/config.php" ]; then
+    printf "<?php\n\nreturn ['printer_driver' => '%s'];\n" "$DRIVER" > "$DIR/config.php"
+  elif grep -q "'printer_driver' *=>" "$DIR/config.php"; then
+    sed -i "s/'printer_driver' *=> *'[a-z,]*'/'printer_driver' => '$DRIVER'/" "$DIR/config.php"
+  elif grep -q "return *\[" "$DIR/config.php"; then
+    sed -i "0,/return *\[/s//return ['printer_driver' => '$DRIVER', /" "$DIR/config.php"
+  else
+    echo "Set 'printer_driver' => '$DRIVER' in $DIR/config.php yourself."
+  fi
+fi
+echo "printer driver: $DRIVER"
+# readable for everyone (config.php is not: it holds the password or token), for the setup assistant
+echo "$DRIVER" > "$DIR/printer-driver"
+
 # config.php holds the password and tokens: readable only by root and the service
 if [ -f "$DIR/config.php" ]; then
   chown root:labeler "$DIR/config.php"
@@ -318,8 +405,9 @@ fi
 
 if [ "$SERVICE" = 1 ]; then
   say "Setting up printer access and the service"
+  mkdir -p /etc/udev/rules.d   # a container without udev has none; the Pi has
   cp "$DIR/deploy/99-labeler-ptouch.rules" /etc/udev/rules.d/
-  udevadm control --reload-rules 2>/dev/null && udevadm trigger --subsystem-match=usb 2>/dev/null || true
+  udevadm control --reload-rules 2>/dev/null && udevadm trigger --subsystem-match=usb --subsystem-match=usbmisc 2>/dev/null || true
   sed -e "s#/opt/$NAME#$DIR#g" -e "s#0.0.0.0:[0-9]*#0.0.0.0:$PORT#" "$DIR/deploy/$NAME.service" > "/etc/systemd/system/$NAME.service"
   systemctl daemon-reload
   systemctl enable --now "$NAME" >/dev/null 2>&1

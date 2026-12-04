@@ -8,6 +8,13 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- Downloads retry instead of failing on the first network hiccup: `install.sh` tries the
+  ptouch-print sources five times with growing pauses and aborts stalled transfers, and retries
+  its curl and apt downloads; the container images and CI do the same for git, apt, apk, curl, pip
+  and npm
+- When ptouch-print's upstream server cannot be reached, its release tags (1.5 to 1.9) come from
+  the GitHub fork, but only as the commits pinned in `tools/ptouch-fetch.sh` (and `install.sh`);
+  the weekly upstream workflow checks the pins against upstream, CI tries the way over the fork
 - When the interface cannot use its server (a host name not in `allowed_hosts`, a token the
   browser cannot send, the server unreachable or failing), an overlay blocks the interface with
   the reason and a hint how to fix it, until *Try again* succeeds; the status chip names the
@@ -16,6 +23,47 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Setup assistant: *Set up printers…* sets up a computer with a printer from the interface over
+  SSH: it confirms the host key, installs its own key with the password (not stored), looks at the
+  computer (agent, drivers, ptouch-print, Brother printers plugged in, service) and installs or
+  fixes what is missing with the interface's own version of the agent and install.sh, then adds
+  the computer's printers; *Check again* later, e.g. after plugging in a second printer. Only with
+  a password for the interface; a new installation asks for one. Settings written by the
+  interface live in `settings.json` in the data folder (`config.php` and the environment win).
+  New setting `setup_assistant`; the image and install.sh bring openssh-client (#154)
+- Postage and parcel labels from a PDF: an A4 PDF dropped onto the editor (or chosen in an image
+  block) is drawn in the browser, and the part with the code is cut out by itself: between the
+  four crop marks of a stamp, inside the frame of a parcel label, or the code with the text next
+  to it. Page, cut-out (mm) and the next match can be changed; *Original size* prints it as large
+  as on the page and says when it does not fit the tape or label. pdf.js is bundled and loaded
+  only for PDFs (#152)
+- Several printers of different kinds in one interface: `printer_driver` takes `ptouch,ql`, and
+  the new setting `printers` lists printers with names, their own settings and printer agents.
+  A picker in the bar shows each printer with its state and media, the label follows the chosen
+  printer's tape or DK media, a print job stays on the printer it was started on and the other
+  printer can print meanwhile; the print log names the printer. API: `printer=<id>`, `overview`.
+  `install.sh --driver ptouch,ql`, picked by itself when both kinds are plugged in (#147)
+- Installing for Brother QL printers: `install.sh --driver ql` (picked by itself when a QL printer
+  is plugged in, kept on updates) writes `printer_driver` to `config.php` and installs no
+  ptouch-print; the udev rule covers the USB printer devices of Brother printers. README and
+  docs/INSTALL.md say which QL printers and DK media are expected to work (#140)
+- The editor for DK media (Brother QL printers): the label is as high as the DK media is wide, at
+  300 dpi; on continuous rolls its length follows the content with a shortest label, die-cut
+  labels have their fixed size, drawn in the preview, and content that does not fit is flagged and
+  not printed. Without a printer, *Design for* lists P-Touch tapes, DK rolls and DK labels.
+  Templates for an address label, a shipping label and a dated note; options a QL printer does
+  not have (auto cut, half cut, high resolution, margin) are hidden (#139)
+- Brother QL printers on DK labels: the new `ql` driver (`printer_driver = ql`) speaks Brother's
+  raster protocol itself, in PHP through the USB printer device `/dev/usb/lp*`, without
+  ptouch-print, Python or anything else on the Pi. It finds QL printers by their USB description,
+  reads media, model and errors from the printer's status (no roll, cover open, cutter jam, ...),
+  prints continuous and die-cut DK media with copies, cut every n labels and chain printing, and
+  waits for the printer to confirm every page. A simulator (`tools/ql-sim`) imitates the printer;
+  a contract test compares the raster jobs with brother_ql's, byte for byte (#138)
+- Printer drivers: the API talks to the printer through a small driver interface, chosen with the
+  new setting `printer_driver` (default and so far only driver: `ptouch`); the status answer names
+  the driver (`driver`, `driver_version`), from the agent when there is one. A misspelt driver
+  name is reported in the status instead of printing with something else (#137)
 - The release workflow stops before publishing anything unless the tag, `package.json`,
   `package-lock.json`, `Config::VERSION`, the examples in docs/API.md and the newest changelog
   section name the same version, and checks the version inside the zips and the image (#131)

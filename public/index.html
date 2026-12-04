@@ -15,6 +15,7 @@
 <body>
   <header class="bar">
     <a class="brand" href="./"><img src="icon.svg" alt="" width="28" height="28"> Labeler</a>
+    <select id="printer-pick" class="chip" aria-label="Printer" title="Printer to print on" hidden></select>
     <button type="button" id="status" class="chip" data-state="busy" aria-haspopup="dialog" title="Printer details and print log">
       <span class="dot" aria-hidden="true"></span><span id="status-text">Checking printer…</span>
     </button>
@@ -31,6 +32,7 @@
         <div class="row">
           <span id="manual-tape" class="inline"><label for="tape-select">Design for</label> <select id="tape-select"></select></span>
           <button type="button" id="retry" class="secondary">Check again</button>
+          <button type="button" id="setup-notice" class="secondary" hidden>Set up a printer…</button>
         </div>
       </div>
 
@@ -187,9 +189,73 @@
     <h3>Print log</h3>
     <ul id="details-log" class="log"></ul>
     <div class="row end">
+      <button type="button" id="setup-open" class="secondary" hidden>Set up printers…</button>
       <button type="button" id="details-refresh" class="secondary">Check again</button>
       <button type="button" id="details-close" class="primary">Close</button>
     </div>
+  </dialog>
+
+  <!-- setup assistant (#154): printer computers set up over SSH from here -->
+  <dialog id="setup-dialog" aria-labelledby="setup-title">
+    <h2 id="setup-title">Set up printers</h2>
+    <p id="setup-error" class="block-error" role="alert" hidden></p>
+
+    <form id="setup-password" class="setup-step" hidden>
+      <p>The assistant can install software on other computers. Set a password for Labeler first; everyone using Labeler will need it.</p>
+      <label class="field" for="setup-new-password">New password<input id="setup-new-password" type="password" autocomplete="new-password" minlength="8" required></label>
+      <label class="field" for="setup-new-password2">Repeat it<input id="setup-new-password2" type="password" autocomplete="new-password" minlength="8" required></label>
+      <div class="row end"><button type="submit" class="primary">Set the password</button></div>
+    </form>
+
+    <div id="setup-hosts" class="setup-step" hidden>
+      <p class="muted small">Computers with a printer that this Labeler set up. “Check again” compares them with what they should have, e.g. after plugging in another printer.</p>
+      <ul id="setup-host-list" class="setup-hosts"></ul>
+      <div class="row end"><button type="button" id="setup-add" class="primary">Add a computer…</button></div>
+    </div>
+
+    <form id="setup-connect" class="setup-step" hidden>
+      <p class="muted small">The computer the printer is plugged into, e.g. a Raspberry Pi with Raspberry Pi OS and SSH switched on. The password is used once to install Labeler's own key there and is not kept.</p>
+      <div class="row wrap">
+        <label class="field" for="setup-host">Host name or IP address<input id="setup-host" autocomplete="off" spellcheck="false" required></label>
+        <label class="field narrow" for="setup-port">SSH port<input id="setup-port" type="number" min="1" max="65535" value="22" required></label>
+      </div>
+      <div class="row wrap">
+        <label class="field" for="setup-user">User<input id="setup-user" autocomplete="off" spellcheck="false" required value="pi"></label>
+        <label class="field" for="setup-pass">Password<input id="setup-pass" type="password" autocomplete="off"></label>
+      </div>
+      <div id="setup-fingerprint" hidden>
+        <p>First contact with this computer. Its SSH key fingerprint is:</p>
+        <p><code id="setup-fingerprint-value"></code></p>
+        <p class="muted small">If you are unsure, compare it on the computer: <code>ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub</code></p>
+      </div>
+      <div class="row end">
+        <button type="button" class="secondary" data-setup-back>Back</button>
+        <button type="submit" id="setup-connect-go" class="primary">Connect</button>
+      </div>
+    </form>
+
+    <form id="setup-plan" class="setup-step" hidden>
+      <dl id="setup-facts" class="info"></dl>
+      <fieldset class="setup-drivers"><legend>Printers to serve</legend>
+        <label class="check"><input type="checkbox" name="driver" value="ptouch"> P-touch (tape)</label>
+        <label class="check"><input type="checkbox" name="driver" value="ql"> Brother QL (DK labels)</label>
+      </fieldset>
+      <h3>To do</h3>
+      <ul id="setup-actions" class="setup-actions"></ul>
+      <label id="setup-sudo" class="field" for="setup-sudo-pass" hidden>Password for sudo on that computer<input id="setup-sudo-pass" type="password" autocomplete="off"></label>
+      <div class="row end">
+        <button type="button" class="secondary" data-setup-back>Back</button>
+        <button type="submit" id="setup-apply" class="primary">Apply</button>
+      </div>
+    </form>
+
+    <div id="setup-run" class="setup-step" hidden>
+      <p id="setup-run-state" role="status" data-no-i18n></p>
+      <pre id="setup-log" class="setup-log"></pre>
+      <div class="row end"><button type="button" id="setup-done" class="primary" disabled>Done</button></div>
+    </div>
+
+    <div class="row end"><button type="button" id="setup-close" class="secondary">Close</button></div>
   </dialog>
 </body>
 </html>

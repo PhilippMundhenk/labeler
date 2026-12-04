@@ -1,6 +1,6 @@
 # <img src="public/icon.svg" alt="" width="48" height="48" align="absmiddle"> Labeler
 
-Design and print labels on a Brother P-touch printer from any browser on your network: text in
+Design and print labels on a Brother P-touch or QL printer from any browser on your network: text in
 any font, thousands of icons, QR codes, barcodes and images, with a live preview that shows exactly what the printer
 will print.
 
@@ -23,6 +23,19 @@ in Docker on a server, with only a small printer agent next to the printer.
 example PT-P700, PT-P750W, PT-H500, PT-D600, PT-P300BT and PT-P900W, with ptouch-print 1.5 or
 newer. Tape from 3.5 to 36 mm, 180 and 360 dpi.
 
+**Brother QL printers** (DK labels) work without ptouch-print: Labeler speaks their raster
+protocol itself, in PHP, through the USB printer device (`printer_driver` `ql`, chosen by the
+install script when a QL printer is plugged in). Continuous DK rolls of 12, 29, 38, 50, 54 and 62
+mm, die-cut DK labels (17 × 54, 17 × 87, 23 × 23, 29 × 42, 29 × 90, 38 × 90, 39 × 48, 52 × 29,
+54 × 29, 60 × 86, 62 × 29, 62 × 100 mm) and round ones (12, 24, 58 mm), 300 dpi; 102 mm media on
+the wide models. Expected to work: QL-500, 550, 560, 570, 580N, 600, 650TD, 700, 710W, 720NW, 800,
+810W, 820NWB, 1050, 1060N, 1100, 1110NWB and 1115NWB over USB (black only; the network and
+two-colour printing are not supported). The print jobs are checked byte for byte against
+[brother_ql](https://github.com/LunarEclipse363/brother_ql_next) in CI; **tested on a printer:
+none yet** — the QL-570 is the test device; please report how yours does.
+
+![A shipping label on a 62 × 100 mm DK label, with the QL-570 in the status badge](docs/screenshots/dk-labels.png)
+
 ## Features
 
 - **Live preview** at the printer's resolution, in the colours of the inserted tape; a small
@@ -41,6 +54,11 @@ newer. Tape from 3.5 to 36 mm, 180 and 360 dpi.
 - **Batch printing**: paste a list or load a CSV file and print one label per row, with {1} or
   {column name} in any block.
 - **Images** (PNG, JPEG, SVG): black and white or dithered, adjustable threshold, invert.
+- **Postage and parcel labels from a PDF**: drop the A4 PDF of a stamp or parcel label bought
+  online; Labeler finds the part with the code (between the crop marks, or the code with its text
+  or frame), cuts it out and prints it at its original size. The cut-out, the page and the next
+  match on a page with several can be changed by hand. Whether a stamp or label printed this way
+  is accepted is up to the carrier; original size and a 300 dpi QL printer are the safe choice.
 - **Rotation** of text, barcodes, images and icons by 90, 180 or 270 degrees, e.g. for folder
   spines and shelf edges.
 - **Layout**: margins, gap, minimum length with position, frame, cut marks, cable flags (content on both sides of a cable), mirrored for clear tape.
@@ -48,12 +66,25 @@ newer. Tape from 3.5 to 36 mm, 180 and 360 dpi.
   printer support them; half cut, margin, cut after every n labels and high resolution with
   [patched ptouch-print](docs/PTOUCH-PRINT.md); download the label as PNG.
 - **Several printers** on one computer (ptouch-print 1.9): pick one in the printer details.
+- **Setup assistant**: *Set up printers…* asks for the computer the printer is plugged into
+  (host, user, password), connects over SSH, looks at what is there (printers plugged in, agent,
+  drivers) and installs or fixes what is missing: the printer agent in the interface's own
+  version, ptouch-print, the QL driver, printer access, the service. Its printers appear in the
+  interface. *Check again* later compares a computer with what it should have, e.g. after you
+  plug in a second printer. No SSH by hand; passwords are not stored (see SECURITY.md).
+- **P-touch and QL side by side**: with both kinds configured (`ptouch,ql`, or a list of printers
+  and printer agents), a picker in the bar shows every printer with its state and media; the label
+  follows the chosen printer's tape or DK media, and one printer prints while the other does too.
 - **Printer status** with tape width and colour, clear messages for a missing printer, missing
   tape, open cover, cutter jam, overheating, weak batteries, P-Lite mode or missing USB permissions,
   a check after every print job (ptouch-print itself does not notice a jam during printing), a hint
   when the printer switched itself off, and a log of the last print jobs.
 - **Templates** to start from: asset tag with numbered QR code, Wi-Fi guest access, cable label,
-  folder spine, address, name tag, shelf label with barcode.
+  folder spine, address, name tag, shelf label with barcode; for DK media an address label, a
+  shipping label and a dated note.
+- **DK labels** on Brother QL printers: the label takes the size of the inserted DK media; on a
+  continuous roll it grows with the content, on die-cut labels it has their size, and content that
+  does not fit is marked instead of cut off.
 - **Undo and redo** for every change, also with Ctrl+Z and Ctrl+Shift+Z.
 - **Recent prints** with a small picture of each label, to load or print again.
 - **Saved labels** in the browser, or with *On the server* checked on the server, shared by phone
@@ -90,6 +121,8 @@ libraries; it is built from the sources only on other systems) and PHP. Options,
 Rather read the script first? `curl -fsSLO https://raw.githubusercontent.com/PhilippMundhenk/labeler/main/deploy/install.sh`,
 `less install.sh`, `sudo sh install.sh`. In a clone of this repository, `sudo sh deploy/install.sh`
 installs the clone.
+With a Brother QL printer plugged in, the script picks the `ql` driver and installs no
+ptouch-print at all; `--driver ql` or `--driver ptouch` chooses explicitly.
 To remove it again: `... | sudo sh -s -- --uninstall` ([docs/INSTALL.md](docs/INSTALL.md#uninstalling)).
 
 Or by hand:
@@ -143,6 +176,9 @@ set the environment variable (in `labeler.service`: `Environment=`).
 
 | Setting | Variable | Default | Purpose |
 | --- | --- | --- | --- |
+| `printer_driver` | `LABELER_PRINTER_DRIVER` | `ptouch` | Printer driver: `ptouch` for P-Touch printers through ptouch-print, `ql` for Brother QL printers on DK labels, `ptouch,ql` for one of each in the same interface |
+| `printers` | `LABELER_PRINTERS` (JSON) | empty | Several printers with names: each a driver with its own `ptouch_bin`, `serial`, `ql_device`, or a printer agent (`url`, `token`, `printer`); see `config.example.php` |
+| `ql_device` | `LABELER_QL_DEVICE` | empty | `ql`: the printer's device, e.g. `/dev/usb/lp0`; empty: the first Brother QL found |
 | `ptouch_bin` | `LABELER_PTOUCH_BIN` | `ptouch-print` | ptouch-print program, name or full path |
 | `timeout` | `LABELER_TIMEOUT` | `60` | Seconds a print job may take |
 | `serial` | `LABELER_SERIAL` | empty | USB serial of the printer to use when several are attached (ptouch-print 1.9) |
@@ -157,6 +193,7 @@ set the environment variable (in `labeler.service`: `Environment=`).
 | `icon_api` | `LABELER_ICON_API` | `https://api.iconify.design` | Iconify API the browser searches icons with; your own Iconify server, or empty to switch icons off |
 | `allowed_hosts` | `LABELER_ALLOWED_HOSTS` | empty | Without password and token the API answers only by IP address, `localhost` or a local name (`labeler`, `*.local`, `*.lan`, `*.home.arpa`, `*.internal`); further names, comma-separated, e.g. behind a reverse proxy; `*` for all |
 | `password` | `LABELER_PASSWORD` | empty | Password for the interface, plain or a `password_hash()` hash; empty: no login |
+| `setup_assistant` | `LABELER_SETUP_ASSISTANT` | `true` | The setup assistant that sets up printer computers over SSH; `false` switches it off |
 
 Without a password, anyone who can open the page can print. On a home network that is usually
 fine; otherwise set `password`. See [SECURITY.md](SECURITY.md).
@@ -194,6 +231,7 @@ Third-party software, by how it reaches you:
 | Software | License | How |
 | --- | --- | --- |
 | [qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator) by Kazuhiko Arase | MIT ([text](public/lib/qrcode-LICENSE.txt)) | bundled as `public/lib/qrcode.mjs`; "QR Code" is a registered trademark of DENSO WAVE INCORPORATED |
+| [pdf.js](https://github.com/mozilla/pdf.js) 6.5.438 by Mozilla | Apache-2.0 ([text](public/lib/pdfjs-LICENSE.txt)) | bundled as `public/lib/pdf.min.mjs` and `pdf.worker.min.mjs` (legacy build), loaded only when a PDF is opened |
 | [ptouch-print](https://git.familie-radermacher.ch/linux/ptouch-print) by Dominic Radermacher | GPL-3.0 | a separate program Labeler runs; in the container image, the ready-made builds and, patched, in [the fork](https://github.com/PhilippMundhenk/ptouch-print) |
 | libusb, libgd, libpng, zlib, musl | LGPL-2.1, GD, libpng, zlib, MIT | inside the ready-made ptouch-print builds ([NOTICE](tools/ptouch-build/NOTICE.md)) |
 | PHP and the Debian packages of the image | their own licenses (PHP License, GPL, ...) | in the container image, from Debian; sources at [sources.debian.org](https://sources.debian.org) |

@@ -20,6 +20,10 @@ Every action that talks to a printer takes an optional `serial=<USB serial>` in 
 (ptouch-print 1.9). With `printer_url` set, the interface forwards `status`, `print`, `log` and
 `printers` to that printer agent.
 
+With several printers configured (`printer_driver` `ptouch,ql` or `printers`), `printer=<id>`
+picks one of them (default: the first; an unknown id gives `400`). It goes with every action that
+talks to a printer, also to a printer agent (as the agent's own printer id, when one is set).
+
 ## Actions
 
 | Action | Method | Request | Answer |
@@ -31,6 +35,14 @@ Every action that talks to a printer takes an optional `serial=<USB serial>` in 
 | `font` | GET | `file=<file name>` from `fonts` | the font file |
 | `log` | GET | | `{"enabled": bool, "entries": [{"time", "args", "code", "output", "ms"}]}`: the last ptouch-print runs |
 | `printers` | GET | | `{"supported": bool, "printers": [{"model", "serial", "usable"}]}` (needs ptouch-print 1.9) |
+| `setup` | GET | | the setup assistant: `{"password": bool, "writable": bool, "version", "hosts": [...]}` |
+| `setup-password` | POST | `{"password"}` (8+ characters) | only while the interface has no password: sets it (hash in `settings.json`) and logs in |
+| `setup-scan` | POST | `{"host", "port"}` | `{"fingerprint", "known"}`: the computer's SSH host key |
+| `setup-probe` | POST | `{"host", "port", "user", "password"?, "fingerprint"?, "drivers"?}` | trusts the confirmed host key, installs the interface's SSH key with the password, looks at the computer: `{"host_id", "probe", "plan", "known"}` |
+| `setup-apply` | POST | `{"host", "port", "user", "drivers": ["ptouch", "ql"], "sudo_password"?}` | `202 {"job"}`: installs or fixes it in the background |
+| `setup-job` | GET | `job=<id>` | `{"state": "queued/running/done/failed", "log": [...], "result"}` |
+| `setup-forget` | POST | `{"host_id"}` | removes the computer and its printers from the interface |
+| `overview` | GET | | `{"printers": [{"id", "name", "driver", "agent": bool, "printer": {...}}]}`: the state of every configured printer, `printer` as in `status` |
 | `login` | POST | `{"password": "..."}` | `200` and the session cookie, `401` wrong password |
 | `logout` | POST | | `200`, deletes the cookie |
 | `labels` | GET | | `{"enabled": bool, "labels": {"<name>": {"label": {...}, "updated": "<ISO time>"}}}`: labels saved on the server |
@@ -44,6 +56,8 @@ POST bodies are JSON (`Content-Type: application/json`). Errors come as `{"error
 ```json
 {
   "app_version": "1.0.0",
+  "driver": "ptouch",
+  "driver_version": "1.9",
   "ptouch_version": "1.9",
   "features": {"copies": true, "chain": true, "precut": true, "serial": true,
                "feed": false, "halfcut": false, "cut_every": false, "hires": false},
@@ -57,7 +71,25 @@ POST bodies are JSON (`Content-Type: application/json`). Errors come as `{"error
 }
 ```
 
-`features` says which options the installed ptouch-print has (`feed`, `halfcut`, `cut_every` and
+With the `ql` driver, `printer` also has `media` (`{"id": "62", "kind": "continuous",
+"width_mm": 62, "length_mm": null, "length_px": null, "round": false}`; die-cut labels have
+`length_mm` and `length_px`, their fixed printable length) and `min_px`, the shortest label the
+model prints (shorter labels are lengthened with white); `dpi` is 300 and `tape_px` the printable
+width of the DK media. `print` refuses a label higher than `tape_px` or, on die-cut labels, longer
+than `length_px`; a shorter die-cut label is filled up with white at its end.
+
+The `setup*` actions need a password for the interface (except `setup` and `setup-password`
+while there is none), a login or the access token, and `setup_assistant` switched on; errors of
+SSH come back as `422` with a sentence. See [INSTALL.md](INSTALL.md#setup-assistant-from-the-interface-without-ssh-by-hand).
+
+`printer_id` and `printer_name` name the configured printer the answer is about; `printers` lists
+all of them as `{"id", "name", "kind"}` (`kind`: the driver, or `agent`). Log entries of an
+interface with several printers carry `printer` (the id).
+
+`driver` is the printer driver (`printer_driver`) of the computer the printer is attached to, the
+agent's when there is one; `driver_version` is the version of what that driver uses (for `ptouch`
+the ptouch-print version, also in `ptouch_version`, which is null for other drivers). `features`
+says which options the installed ptouch-print has (`feed`, `halfcut`, `cut_every` and
 `hires` need [the patches](PTOUCH-PRINT.md)). `printer.message` explains in words why the printer is
 not ready. `agent` is set when the interface uses a printer agent: `{"url", "version", "reachable"}`.
 
