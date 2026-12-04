@@ -57,19 +57,14 @@ final class Settings
         if (!$this->enabled()) {
             return false;
         }
-        $lock = @fopen($this->file . '.lock', 'c');
-        if ($lock === false) {
-            return false;
-        }
+        // the folder is writable (enabled), so the lock file and the new file can be made
+        $lock = fopen($this->file . '.lock', 'c');
         flock($lock, LOCK_EX);
         try {
             $data = $change($this->all());
             $tmp = $this->file . '.' . bin2hex(random_bytes(4));
-            if (file_put_contents($tmp, (string) json_encode($data, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES)) === false) {
-                return false;
-            }
-            chmod($tmp, 0600);
-            return rename($tmp, $this->file);
+            return file_put_contents($tmp, (string) json_encode($data, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES)) !== false
+                && chmod($tmp, 0600) && rename($tmp, $this->file);
         } finally {
             flock($lock, LOCK_UN);
             fclose($lock);

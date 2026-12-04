@@ -403,6 +403,7 @@ fi
 
 if [ "$SERVICE" = 1 ]; then
   say "Setting up printer access and the service"
+  mkdir -p /etc/udev/rules.d   # a container without udev has none; the Pi has
   cp "$DIR/deploy/99-labeler-ptouch.rules" /etc/udev/rules.d/
   udevadm control --reload-rules 2>/dev/null && udevadm trigger --subsystem-match=usb --subsystem-match=usbmisc 2>/dev/null || true
   sed -e "s#/opt/$NAME#$DIR#g" -e "s#0.0.0.0:[0-9]*#0.0.0.0:$PORT#" "$DIR/deploy/$NAME.service" > "/etc/systemd/system/$NAME.service"

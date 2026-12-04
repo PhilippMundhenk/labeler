@@ -19,18 +19,13 @@ final class Process
     {
         $started = microtime(true);
         $out = tmpfile();
-        if ($out === false) {
+        // standard input through a file, so a program that does not read all of it cannot block us
+        $in = $input === null ? null : tmpfile();
+        if ($out === false || $in === false) {
             return ['code' => 127, 'output' => 'cannot create a temporary file', 'timed_out' => false, 'ms' => 0];
         }
-        $in = null;
-        if ($input !== null) {
-            // through a file, so a program that does not read all of it cannot block us
-            $in = tmpfile();
-            if ($in === false) {
-                fclose($out);
-                return ['code' => 127, 'output' => 'cannot create a temporary file', 'timed_out' => false, 'ms' => 0];
-            }
-            fwrite($in, $input);
+        if ($in !== null) {
+            fwrite($in, (string) $input);
             rewind($in);
         }
         $descriptors = [0 => $in ?? ['file', self::nullDevice(), 'r'], 1 => $out, 2 => $out];
