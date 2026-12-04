@@ -50,7 +50,7 @@ jobs:
         run: |
           docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/work" -w /work -e HOME=/tmp labeler-dev sh -c 'npm ci --fetch-retries 5 --fetch-retry-mintimeout 10000 && composer install --no-progress'
       - name: PHP tests with 95 % line coverage per file
-        run: docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/work" -w /work -e HOME=/tmp labeler-dev composer coverage
+        run: docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/work" -w /work -e HOME=/tmp labeler-dev sh -c 'composer coverage > cov.txt 2>&1 || { cat cov.txt; grep -vE "^\s+(Methods|Lines|Classes):|^\s*$" cov.txt | tail -c 3000 | sed ":a;N;\$!ba;s/%/%25/g;s/\n/%0A/g" | sed "s/^/::error::/"; exit 1; }'
       - name: JS lint, unit and browser tests with 95 % line coverage per file
         run: docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/work" -w /work -e HOME=/tmp -e CI=true labeler-dev npm test
       - name: Upload reports
@@ -123,7 +123,7 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: sh tools/setup-test/run.sh
+      - run: sh tools/setup-test/run.sh > /tmp/setup.txt 2>&1 || { cat /tmp/setup.txt; tail -c 3000 /tmp/setup.txt | sed ":a;N;\$!ba;s/%/%25/g;s/\n/%0A/g" | sed "s/^/::error::/"; exit 1; }
 
   install:
     name: Install script on ${{ matrix.image }}
