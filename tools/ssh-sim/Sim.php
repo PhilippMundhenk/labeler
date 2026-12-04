@@ -21,6 +21,8 @@ final class SshSim
         $this->state = (is_array($state) ? $state : []) + [
             'hosts' => ['printer-pi', '127.0.0.1'],
             'host_key' => 'AAAAC3NzaC1lZDI1NTE5AAAAISIMHOSTKEY',
+            // key types the server offers, in this order (like a real ssh-keyscan: any order)
+            'key_types' => ['ssh-ed25519'],
             'user' => 'pi',
             'password' => 'raspberry',
             'sudo' => 'nopasswd', // nopasswd | password
@@ -54,8 +56,16 @@ final class SshSim
             return 1;
         }
         $name = $port === '22' ? $host : "[$host]:$port";
-        echo "# $host:$port SSH-2.0-OpenSSH_9.2 simulated\n$name ssh-ed25519 {$this->state['host_key']}\n";
+        echo "# $host:$port SSH-2.0-OpenSSH_9.2 simulated\n";
+        foreach ($this->state['key_types'] as $type) {
+            echo "$name $type {$this->key($type)}\n";
+        }
         return 0;
+    }
+
+    private function key(string $type): string
+    {
+        return $type === 'ssh-ed25519' ? $this->state['host_key'] : 'AAAA' . substr(md5($type), 0, 16);
     }
 
     public function keygen(array $args): int
@@ -71,14 +81,20 @@ final class SshSim
             return 0;
         }
         if (in_array('-l', $args, true)) {
-            $line = trim((string) strtok((string) stream_get_contents(STDIN), "\n"));
-            $parts = preg_split('/\s+/', $line) ?: [];
-            if (count($parts) < 3) {
-                echo "(stdin) is not a public key file.\n";
-                return 1;
+            $names = ['ssh-ed25519' => 'ED25519', 'ecdsa-sha2-nistp256' => 'ECDSA', 'ssh-rsa' => 'RSA', 'ssh-dss' => 'DSA'];
+            $found = 0;
+            foreach (explode("\n", trim((string) stream_get_contents(STDIN))) as $line) {
+                $parts = preg_split('/\s+/', trim($line)) ?: [];
+                if (count($parts) < 3 || !isset($names[$parts[1]])) {
+                    continue;
+                }
+                $found++;
+                echo '256 SHA256:' . rtrim(base64_encode(hash('sha256', $parts[2], true)), '=') . " {$parts[0]} ({$names[$parts[1]]})\n";
             }
-            echo '256 SHA256:' . rtrim(base64_encode(hash('sha256', $parts[2], true)), '=') . " {$parts[0]} (ED25519)\n";
-            return 0;
+            if (!$found) {
+                echo "(stdin) is not a public key file.\n";
+            }
+            return $found ? 0 : 1;
         }
         $lines = is_file($file) ? file($file, FILE_IGNORE_NEW_LINES) ?: [] : [];
         if (($name = $opt('-F')) !== null) {

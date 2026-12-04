@@ -307,8 +307,15 @@ final class Setup
             }
             $printers = $this->register($t, $m[1]);
             $log('Added to this interface: ' . implode(', ', array_column($printers, 'name')));
-            $remote = new Remote(self::agentUrl($t['host']), $m[1], 20);
-            $answer = $remote->call('GET', 'health');
+            // the service may take a few seconds to start
+            $remote = new Remote(self::agentUrl($t['host']), $m[1], 10);
+            for ($try = 0; $try < 10; $try++) {
+                $answer = $remote->call('GET', 'health');
+                if ($answer['status'] === 200) {
+                    break;
+                }
+                sleep(1);
+            }
             if ($answer['status'] !== 200) {
                 throw new InvalidArgumentException('the printer agent was installed, but this interface cannot reach it at ' . self::agentUrl($t['host']) . ' (firewall?)');
             }

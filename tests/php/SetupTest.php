@@ -204,6 +204,19 @@ final class SetupTest extends TestCase
         $this->assertSame(1, substr_count((string) file_get_contents($this->tmp . '/pi/home/.ssh/authorized_keys'), 'AAAASIMKEY'));
         $this->assertSame("ok\n", $ssh->run('printer-pi', 22, 'pi', 'echo ok')['output'], 'now with the key');
 
+        // a server sends its keys in any order: the fingerprint is always the ED25519 one
+        $this->sim(['key_types' => ['ssh-rsa', 'ssh-dss', 'ecdsa-sha2-nistp256', 'ssh-ed25519']]);
+        $this->assertSame($scan['fingerprint'], $ssh->scan('printer-pi', 22)['fingerprint']);
+        $this->sim(['key_types' => ['ssh-dss', 'ssh-rsa']]);
+        $this->assertStringEndsWith('(RSA)', $ssh->scan('printer-pi', 22)['fingerprint']);
+        $this->sim(['key_types' => ['sk-unknown-type']]);
+        try {
+            $ssh->scan('printer-pi', 22);
+            $this->fail('read an unknown key');
+        } catch (InvalidArgumentException $e) {
+            $this->assertStringContainsString('cannot read the SSH host key', $e->getMessage());
+        }
+        $this->sim();
         try {
             $ssh->scan('nowhere', 22);
             $this->fail('scanned nowhere');

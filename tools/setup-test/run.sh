@@ -38,7 +38,7 @@ for i in $(seq 1 300); do
   sleep 2
 done
 php -r '$j = json_decode(file_get_contents($argv[1]), true); echo implode("\n", $j["log"]), "\n", json_encode($j["result"]), "\n";' "$data/job.json"
-[ "$state" = done ] || { echo "FAIL: the job ended $state"; exit 1; }
+[ "$state" = done ] || { docker exec labeler-pi systemctl status labeler-agent --no-pager -l | tail -15; echo "FAIL: the job ended $state"; exit 1; }
 
 status=$(api status '&printer=127-0-0-1-2222-ql')
 echo "$status" | grep -q '"driver":"ql"' || { echo "$status"; echo "FAIL: the agent's QL printer is not there"; exit 1; }
